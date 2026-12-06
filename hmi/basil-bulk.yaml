@@ -187,7 +187,7 @@ esphome:
           condition:
             wifi.connected:
           timeout: 60s
-      - lambda: 'lv_label_set_text(id(lbl_boot), "reaching Grocy...");'
+      - lambda: 'lv_label_set_text(id(lbl_boot), "Connecting to Grocy...");'
       # And then a moment more. wifi.connected means associated with an
       # address, which is not the same as a working network: DNS has usually
       # not answered anything yet, and the first TLS handshake of a boot tends
@@ -2265,7 +2265,7 @@ lvgl:
                     arc_color: ${color_text}
               - label:
                   id: lbl_boot
-                  text: "waiting for wifi..."
+                  text: "Connecting to wifi..."
                   width: 100%
                   text_align: CENTER
                   long_mode: WRAP
