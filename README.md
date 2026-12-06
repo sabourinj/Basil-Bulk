@@ -132,6 +132,47 @@ suspects, and they are commented as such.
 Get a Grocy API key from *Grocy → Settings → Manage API keys*. It can consume
 and correct stock, so treat it like a key to the pantry — and note that the
 panel sends it to whatever `grocy_url` says, so point that at your own server.
+A key per device is worth the ten seconds: revoking the panel's shouldn't take
+anything else down with it.
+
+### From ESPHome Builder, pulling this repo
+
+The whole config as the Builder needs it:
+
+```yaml
+substitutions:
+  device: reterminal
+
+packages:
+  bulk:
+    url: https://github.com/sabourinj/Basil-Bulk
+    ref: main
+    files: [hmi/basil-bulk.yaml]
+    refresh: 0s
+```
+
+Only `basil-bulk.yaml` is listed because ESPHome clones the **whole repo** —
+`hardware-reterminal.yaml`, `basil_bulk.h` and `basil_logo.png` all resolve
+from that clone. `refresh: 0s` re-fetches every build, so a push to `main` is
+picked up by the next one.
+
+**`!secret` resolves against the Builder's own `secrets.yaml`, not this
+repo's.** It needs four keys: `wifi_ssid`, `wifi_password`, `grocy_url` and
+`grocy_api_key`.
+
+**The first upload after a rename** is the one awkward step. The device still
+answers to whatever it was called before, and this config names it
+`basil-bulk-reterminal`, so the Builder would look for a hostname that does not
+exist yet. Point it at the address the device has *now*, for that upload only:
+
+```yaml
+wifi:
+  use_address: 192.168.1.50      # the device's current IP
+```
+
+It merges over the package's own `wifi:` block. Take it out once the panel has
+booted under its new name — left in, OTA keeps chasing an address DHCP is free
+to move.
 
 ## Checking the setup before you flash
 
