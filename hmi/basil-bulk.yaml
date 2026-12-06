@@ -2269,7 +2269,7 @@ lvgl:
                   # These are two different waits and which one you are in is
                   # the useful part; two near-identical strings would make the
                   # moment the first ends easy to miss.
-                  text: "waiting for wifi..."
+                  text: "Waiting for WiFi..."
                   width: 100%
                   text_align: CENTER
                   long_mode: WRAP
