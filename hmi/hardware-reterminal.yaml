@@ -147,12 +147,23 @@ substitutions:
   # One product, blown up: the name, the count, and the four things you can do
   # to it. The buttons are a 2x2 grid rather than a row, because four targets
   # across 800 px would each be thumb-sized at best.
-  item_count_dy: "-80"
+  # The item page, top to bottom on 1280: banner to 120, the name at 160,
+  # the count and its unit centred in the 380 below that, the button grid
+  # 656..1072, and Done 1112..1232. The gaps between those are 40 / 20 / 36 /
+  # 40, which is what the screen in the photo was missing - it had one void
+  # between the name and the count and nothing anywhere else.
+  item_name_y: "136"
+  item_stack_y: "224"
+  item_stack_h: "228"
+  item_stack_gap: "16"
   item_btn_w: "340"
   item_btn_h: "120"
   item_btn_r: "24"
   item_btn_gap: "28"
-  item_grid_dy: "272"
+  # Five rows now - two of takes, the Take... row, the rule, and the two that
+  # are not takes - so 4x120 plus a 2 px rule plus four 28 px gaps is 594,
+  # centred at 783 to sit 486..1080.
+  item_grid_dy: "143"
   # The grid's own width, and it MUST be set. A ROW_WRAP flex container only
   # wraps when something constrains it; left at SIZE_CONTENT it grows to fit
   # every child on one row instead - four 340 px buttons become a 1444 px row
@@ -169,6 +180,8 @@ substitutions:
   keypad_btn_h: "140"
   keypad_btn_r: "20"
   keypad_gap: "16"
+  # Under the big entry (120..230), above the keys (416 down).
+  keypad_hint_y: "244"
   keypad_dy: "80"
   # Three keys plus two gaps, for the same reason as item_grid_w above: this
   # is what makes 12 keys wrap into a 3x4 pad instead of one very long row.
@@ -204,7 +217,7 @@ substitutions:
   slider_h: "40"
   knob_pad: "16"
   done_w: "320"
-  done_y: "-48"
+  done_y: "-40"
 
   # Font slots. LVGL's built-in montserrat_* come in one weight only, so the
   # bold ones are pulled from Google Fonts in font: below.

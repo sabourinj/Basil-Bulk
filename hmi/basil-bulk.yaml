@@ -418,6 +418,15 @@ globals:
     restore_value: yes
     initial_value: "0"
 
+  # What the keypad will do with the number typed into it: 0 an inventory
+  # correction ("I counted 8"), 1 a consume of that many ("take 7"). Same
+  # keypad, same digits, two different Grocy endpoints - and the screen has
+  # to say which, because one cannot be undone into the other.
+  - id: keypad_mode
+    type: int
+    restore_value: no
+    initial_value: "0"
+
   # The keypad's digits, as typed. Empty means nothing typed yet.
   - id: keypad_buf
     type: std::string
@@ -998,11 +1007,6 @@ script:
           lv_label_set_text(id(lbl_item_count), basil_bulk::fmt_amount(id(item_amount)[i]).c_str());
           lv_label_set_text(id(lbl_item_unit), id(item_unit)[i].c_str());
 
-          // Re-center the name after its text changed: LVGL aligns an object
-          // once at creation and lv_label_set_text() does not re-run that.
-          lv_obj_update_layout(id(lbl_item_name));
-          lv_obj_align(id(lbl_item_name), LV_ALIGN_TOP_MID, 0, ${banner_h});
-
   - id: open_item
     then:
       - script.execute: paint_item
@@ -1052,6 +1056,22 @@ script:
             else if (pct <= 20)          ink = ${color_low};
             lv_obj_set_style_bg_color(id(batt_fill), lv_color_hex(ink), 0);
           }
+
+  # Open the keypad for one job or the other. The title and the confirm
+  # button are the only difference, and they are the whole difference: the
+  # same "8" means two opposite things on these two screens.
+  - id: open_keypad
+    then:
+      - lambda: |-
+          id(keypad_buf).clear();
+          bool take = id(keypad_mode) == 1;
+          lv_label_set_text(id(lbl_keypad_title), take ? "Take" : "Set count");
+          lv_label_set_text(id(lbl_keypad_done), take ? "Take" : "Set");
+          lv_label_set_text(id(lbl_keypad_hint),
+              take ? "How many to take off the shelf" : "How many are there now");
+      - script.execute: paint_keypad
+      - lvgl.page.show: keypad_page
+      - script.execute: settings_autoclose
 
   - id: paint_keypad
     then:
@@ -4197,24 +4217,17 @@ lvgl:
             pad_all: 0
             scrollable: false
             widgets:
-              - button:
+              - label:
+                  text: "Basil"
+                  x: ${brand_x}
                   align: LEFT_MID
-                  x: 20
-                  width: ${tap_target}
-                  height: ${tap_target}
-                  radius: ${tap_target_r}
-                  bg_opa: TRANSP
-                  border_width: 0
-                  shadow_width: 0
-                  on_click:
-                    then:
-                      - lvgl.page.show: main_page
-                  widgets:
-                    - label:
-                        text: "\U0000e5c4"
-                        align: CENTER
-                        text_color: ${color_text}
-                        text_font: font_icons
+                  text_color: ${color_text}
+                  text_font: ${font_brand}
+              - image:
+                  id: img_leaf_item
+                  src: basil_leaf
+                  x: ${leaf_x}
+                  align: LEFT_MID
               - label:
                   text: "Item"
                   x: ${page_title_x}
@@ -4222,11 +4235,14 @@ lvgl:
                   text_color: ${color_text_dim}
                   text_font: ${font_page}
 
+        # The name is the title, so it stays at the top. Fixed width with the
+        # text centred inside it, which is also why paint_item no longer has
+        # to re-align it: the label never moves, only its text changes.
         - label:
             id: lbl_item_name
             text: ""
             align: TOP_MID
-            y: ${banner_h}
+            y: ${item_name_y}
             width: 90%
             height: 80
             text_align: CENTER
@@ -4234,24 +4250,41 @@ lvgl:
             text_color: ${color_text}
             text_font: ${font_title}
 
-        - label:
-            id: lbl_item_count
-            text: "-"
-            align: CENTER
-            y: ${item_count_dy}
-            width: 100%
-            text_align: CENTER
-            text_color: ${color_text}
-            text_font: ${font_count_big}
-        - label:
-            id: lbl_item_unit
-            text: ""
-            align: CENTER
-            y: 20
-            width: 100%
-            text_align: CENTER
-            text_color: ${color_text_dim}
-            text_font: ${font_label}
+        # The count and its unit belong together, so they are one group with
+        # its own air rather than two labels with a void above them. Centred
+        # in the band between the name and the buttons.
+        - obj:
+            id: item_stack
+            align: TOP_MID
+            y: ${item_stack_y}
+            width: 90%
+            height: ${item_stack_h}
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            clickable: false
+            scrollable: false
+            layout:
+              type: flex
+              flex_flow: COLUMN
+              flex_align_main: center
+              flex_align_cross: center
+              pad_row: ${item_stack_gap}
+            widgets:
+              - label:
+                  id: lbl_item_count
+                  text: "-"
+                  width: 100%
+                  text_align: CENTER
+                  text_color: ${color_text}
+                  text_font: ${font_count_big}
+              - label:
+                  id: lbl_item_unit
+                  text: ""
+                  width: 100%
+                  text_align: CENTER
+                  text_color: ${color_text_dim}
+                  text_font: ${font_label}
 
         - obj:
             align: CENTER
@@ -4376,6 +4409,46 @@ lvgl:
                         align: CENTER
                         text_color: ${color_text}
                         text_font: ${font_done}
+              # The fifth take: the same action, an amount you say. Full
+              # width, because it is the open-ended one and the four above it
+              # are the shortcuts.
+              - button:
+                  id: btn_item_take_n
+                  width: ${item_grid_w}
+                  height: ${item_btn_h}
+                  radius: ${item_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lambda: |-
+                          id(act_idx) = id(sel_idx);
+                          id(keypad_mode) = 1;
+                      - script.execute: open_keypad
+                  widgets:
+                    - label:
+                        text: "Take..."
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_done}
+
+              # Everything above takes stock away by an amount. Everything
+              # below does something else entirely - one corrects the books,
+              # the other asks for more - and a tap meant for one of these is
+              # not a tap meant for one of those. Full width, so the flex wrap
+              # breaks the line here, and 28 px of gap on each side of it.
+              - obj:
+                  id: item_grid_rule
+                  width: ${item_grid_w}
+                  height: 2
+                  radius: 0
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  pad_all: 0
+
               - button:
                   id: btn_item_count
                   width: ${item_btn_w}
@@ -4389,10 +4462,8 @@ lvgl:
                     then:
                       - lambda: |-
                           id(act_idx) = id(sel_idx);
-                          id(keypad_buf).clear();
-                      - script.execute: paint_keypad
-                      - lvgl.page.show: keypad_page
-                      - script.execute: settings_autoclose
+                          id(keypad_mode) = 0;
+                      - script.execute: open_keypad
                   widgets:
                     - label:
                         text: "Set count"
@@ -4422,6 +4493,29 @@ lvgl:
                         align: CENTER
                         text_color: ${color_text}
                         text_font: font_icons
+
+        # Leaving is a button at the bottom, next to the thumb that has been
+        # pressing the others, rather than an arrow in the far corner.
+        - button:
+            id: btn_item_done
+            align: BOTTOM_MID
+            y: ${done_y}
+            width: ${done_w}
+            height: ${item_btn_h}
+            radius: ${item_btn_r}
+            bg_color: ${color_text}
+            bg_opa: COVER
+            border_width: 0
+            shadow_width: 0
+            on_click:
+              then:
+                - lvgl.page.show: main_page
+            widgets:
+              - label:
+                  text: "Done"
+                  align: CENTER
+                  text_color: ${color_ink_dark}
+                  text_font: ${font_done}
 
     # -------------------------------------------------------------------------
     # The keypad. "I counted 31 left" - an inventory correction, not a consume.
@@ -4461,6 +4555,7 @@ lvgl:
                         text_color: ${color_text}
                         text_font: font_icons
               - label:
+                  id: lbl_keypad_title
                   text: "Set count"
                   x: ${page_title_x}
                   align: RIGHT_MID
@@ -4477,6 +4572,18 @@ lvgl:
             text_align: CENTER
             text_color: ${color_text}
             text_font: ${font_count_big}
+
+        # What the number means, which is the entire difference between the
+        # two jobs this keypad does. Without it they are the same screen.
+        - label:
+            id: lbl_keypad_hint
+            text: "How many are there now"
+            align: TOP_MID
+            y: ${keypad_hint_y}
+            width: 90%
+            text_align: CENTER
+            text_color: ${color_text_dim}
+            text_font: ${font_label}
 
         - obj:
             align: CENTER
@@ -4761,11 +4868,30 @@ lvgl:
                   on_click:
                           then:
                             - lambda: |-
-                                id(toast_text) = "Setting the count...";
-                            - script.execute: toast_working
-                            - script.execute: inventory_run
+                                id(toast_text) = id(keypad_mode) == 1
+                                    ? std::string("Taking ") + id(keypad_buf) + "..."
+                                    : std::string("Setting the count...");
+                            - if:
+                                condition:
+                                  lambda: 'return !id(keypad_buf).empty() && atof(id(keypad_buf).c_str()) > 0;'
+                                then:
+                                  - script.execute: toast_working
+                                  - if:
+                                      condition:
+                                        lambda: 'return id(keypad_mode) == 1;'
+                                      then:
+                                        - lambda: 'id(act_amount) = atof(id(keypad_buf).c_str());'
+                                        - script.execute: consume_run
+                                      else:
+                                        - script.execute: inventory_run
+                                  # Back to the item either way: the answer
+                                  # arrives as a toast, and a keypad still
+                                  # holding the number you just sent invites
+                                  # sending it twice.
+                                  - lvgl.page.show: item_page
                   widgets:
                     - label:
+                        id: lbl_keypad_done
                         text: "Set"
                         align: CENTER
                         text_color: ${color_ink_dark}
