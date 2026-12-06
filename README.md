@@ -59,6 +59,14 @@ stand in front of the screen.
 
 ## The screens
 
+**Starting up.** A title, a spinner and one line saying which part of the
+wait this is — wifi first, then Grocy. Association alone takes about ten
+seconds on this board, and without this screen every one of those seconds was
+spent looking at the list with *Can't reach Grocy* under it: true, and
+useless. It gives way the moment Grocy answers either way, or after
+`startup_grace` (90 s) if it never does, because a panel stuck on **Starting
+Up** tells you less than a list with an error under it.
+
 **The list.** Six items a page, biggest thing on the row being the count.
 A `−` button on each row takes one off the shelf — the common case, one tap,
 no navigation. An amber dot appears when a count is at or under the product's
@@ -67,12 +75,11 @@ Grocy minimum. The footer pages through, refreshes, and opens settings.
 **The status line** is the bottom of that footer, and it is the one place the
 panel explains itself: what a sync is doing and how far it has got, what Grocy
 refused, what has not been tagged yet, and otherwise how old the counts above
-it are — two lines when it needs them. While anything is in flight the refresh
-icon beside it turns into a spinner, so something on screen is moving for as
-long as the work lasts, not only while the list is empty.
+it are — two lines when it needs them. No spinner: a sync that is reporting
+its own progress in words does not also need something turning next to it.
 
 **An item.** Tap anywhere else on a row. The name and count blown up, and six
-things you can do:
+things you can do, two to a line:
 
 | Button | What it does in Grocy |
 |--------|-----------------------|
@@ -84,7 +91,8 @@ Every one of them answers. A dark chip appears the moment you tap, saying what
 is being asked of Grocy, and Grocy's answer replaces it in green or red —
 **Took 2 AA battery**, or Grocy's own words for why it refused. The chip is
 drawn on LVGL's top layer rather than on a page, so it is visible from
-wherever the tap was made.
+wherever the tap was made, and it sits at the bottom edge, where the hand
+that tapped is already looking.
 
 **Set count** is the one that matters for bulk. Consuming is "one came off the
 shelf"; setting the count is "I just counted, there are 31", and Grocy records
@@ -94,10 +102,15 @@ happened. The keypad is the whole lower screen.
 **Settings.** How often to re-read the counts, the backlight timeout, and
 **Resync products** for when you have just ticked the userfield on something.
 
-**The banner's second line** is wifi signal and battery percent, read from the
-panel's own hardware: the charge-detect pin, and GPIO18 through the board's
-2:1 divider mapped to a percentage by Seeed's discharge curve. It goes amber
-under 20% and red under 10%, unless it is on the charger.
+**The banner** is the brand on the left and, on the right, four signal bars
+and the battery percentage, read from the panel's own hardware: the
+charge-detect pin, and GPIO18 through the board's 2:1 divider mapped to a
+percentage by Seeed's discharge curve. The percentage goes amber under 20%
+and red under 10%, unless it is on the charger. The bars are four drawn
+rectangles rather than a glyph, so no icon font has to carry them at a size
+that matches the text beside them. The home screen does not name itself —
+*Basil* is already there, and *Bulk* under it was a label on the thing you
+were looking at; the other pages do say which they are.
 
 ## Repo layout
 

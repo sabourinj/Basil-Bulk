@@ -49,9 +49,18 @@ substitutions:
   leaf_x: "186"
   page_title_x: "-36"
   # The page name and, under it on the main page, the battery and signal line.
-  page_title_dy: "-26"
-  status_dy: "30"
-  status_w: "440"
+  status_w: "220"
+  # The wifi bars, drawn rather than set in a font. Four bars 8 px wide on a
+  # 10 px pitch is 38 across, and the tallest matches the text beside it.
+  wifi_bar_w: "8"
+  wifi_bars_w: "38"
+  wifi_bar_h1: "9"
+  wifi_bar_h2: "15"
+  wifi_bar_h3: "21"
+  wifi_bar_h4: "27"
+  status_gap: "14"
+  # The gap between title, spinner and line on the starting-up screen.
+  boot_pad_row: "40"
 
   # The round header/footer buttons (gear, refresh, back) and the Done buttons:
   # one tap target size, a radius of half it, and the right-hand slots they
@@ -124,10 +133,7 @@ substitutions:
   item_btn_h: "120"
   item_btn_r: "24"
   item_btn_gap: "28"
-  # Take 1 / 2 / 3 / 4 share a line: 4x150 plus three 28 px gaps is 684, inside
-  # the 708 the grid is. The line below it is the two 340s, which is 708 exactly.
-  item_take_w: "150"
-  item_grid_dy: "200"
+  item_grid_dy: "272"
   # The grid's own width, and it MUST be set. A ROW_WRAP flex container only
   # wraps when something constrains it; left at SIZE_CONTENT it grows to fit
   # every child on one row instead - four 340 px buttons become a 1444 px row
@@ -161,6 +167,12 @@ substitutions:
   # list rather than displacing it, so rows never jump under a thumb.
   toast_h: "104"
   toast_w: 94%
+  # Right at the bottom edge. Checked against every page that can raise one:
+  # the item grid ends at 1120 and the keypad at 1024, so it covers neither.
+  # On the list it does sit over the footer controls for its four seconds,
+  # which is the one place that is fine - you have just tapped something and
+  # this is the answer.
+  toast_dy: "-16"
 
   # --- Settings --------------------------------------------------------------
   # The column is sized to its content and clips its children, so it needs room

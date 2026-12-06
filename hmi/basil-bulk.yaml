@@ -117,6 +117,11 @@ substitutions:
   # this is the state where the screen is useless, and cheap, because it is one
   # request that either works or doesn't.
   retry_secs: "30"
+  # How long the starting-up screen will wait for Grocy's first answer before
+  # giving up and showing the list with whatever the footer has to say. Long,
+  # because the alternative - dropping out early - is the exact failure this
+  # screen exists to cover.
+  startup_grace: 90s
 
   # Per-request timeout. Grocy on a Pi answers in well under a second; this is
   # loose enough to survive it being busy and tight enough that a dead server
@@ -156,7 +161,7 @@ esphome:
   on_boot:
     priority: -100
     then:
-      - lvgl.page.show: main_page
+      - lvgl.page.show: boot_page
       - delay: 500ms
       - lambda: |-
           if (id(screen_timeout_idx) < 0) id(screen_timeout_idx) = 0;
@@ -171,11 +176,18 @@ esphome:
       # the broker answers, and with no broker this config would otherwise run
       # the first sync while the radio was still associating - which fails
       # instantly and leaves "Can't reach Grocy" on a panel that is in fact
-      # about to be perfectly able to reach it.
+      # about to be perfectly able to reach it. Association alone takes about
+      # ten seconds on this board, which is why there is a screen for it
+      # rather than just a quiet pause.
+      #
+      # The grace runs from here, not from the first request: this wait is
+      # part of what it is covering.
+      - script.execute: startup_timeout
       - wait_until:
           condition:
             wifi.connected:
           timeout: 60s
+      - lambda: 'lv_label_set_text(id(lbl_boot), "reaching Grocy...");'
       # And then a moment more. wifi.connected means associated with an
       # address, which is not the same as a working network: DNS has usually
       # not answered anything yet, and the first TLS handshake of a boot tends
@@ -403,6 +415,15 @@ globals:
   - id: keypad_buf
     type: std::string
     restore_value: no
+
+  # True from power-on until Grocy has answered once, either way, or until
+  # ${startup_grace} runs out. Wifi association alone takes about ten seconds
+  # on this board, and every one of those seconds used to be spent looking at
+  # the list page with "Can't reach Grocy" under it - true, and useless.
+  - id: starting_up
+    type: bool
+    restore_value: no
+    initial_value: "true"
 
   # Toast contents, set before the toast script is executed.
   - id: toast_text
@@ -913,10 +934,9 @@ script:
 
           lv_label_set_text(id(lbl_msg), msg.c_str());
           lv_obj_set_style_text_color(id(lbl_msg), lv_color_hex(ink), 0);
-
-          // Something on screen moves for as long as the work lasts.
-          lv_obj_set_hidden(id(busy_spinner), !id(busy));
-          lv_obj_set_hidden(id(lbl_refresh_icon), id(busy));
+      # A sync that has started may be the last thing standing between the
+      # starting-up screen and the list.
+      - script.execute: startup_check
 
   # The item page, repainted from sel_idx. Called on open and after every
   # amount refresh, so the big number tracks the list behind it.
@@ -947,36 +967,34 @@ script:
   - id: paint_status
     then:
       - lambda: |-
-          std::string line;
+          // Signal as bars rather than as a number. "-54 dBm" is a reading;
+          // four bars is an answer, and it is the one every other screen in
+          // the house gives. Unknown is every bar dim - not a stale number,
+          // because "-54 dBm" beside "Can't reach Grocy" would send somebody
+          // to look at their router for no reason.
+          int bars = -1;
+          if (id(wifi_rssi).has_state())
+            bars = basil_bulk::wifi_bars(id(wifi_rssi).state);
 
-          // Wi-Fi first: a dash rather than a stale number when the radio is
-          // down, because "-54 dBm" next to "Can't reach Grocy" would send
-          // somebody to look at their router for no reason.
-          if (id(wifi_rssi).has_state() && !std::isnan(id(wifi_rssi).state)) {
-            char rf[24];
-            snprintf(rf, sizeof(rf), "%d dBm", (int) id(wifi_rssi).state);
-            line = rf;
-          } else {
-            line = "no wifi";
-          }
+          lv_obj_t *bar[4] = {id(wifi_b1), id(wifi_b2), id(wifi_b3), id(wifi_b4)};
+          for (int b = 0; b < 4; b++)
+            lv_obj_set_style_bg_color(bar[b],
+                lv_color_hex(bars > b ? ${color_text} : ${color_bg}), 0);
 
           int pct = -1;
           if (id(batt_volts).has_state())
             pct = basil_bulk::battery_percent(id(batt_volts).state);
 
-          if (pct >= 0) {
-            char bt[32];
-            snprintf(bt, sizeof(bt), "   %d%%%s", pct,
+          char line[24] = "";
+          if (pct >= 0)
+            snprintf(line, sizeof(line), "%d%%%s", pct,
                      id(batt_charging).state ? " +" : "");
-            line += bt;
-          }
+          lv_label_set_text(id(lbl_status), line);
 
-          lv_label_set_text(id(lbl_status), line.c_str());
-
-          // The line is dim furniture until the battery is worth noticing.
+          // Dim furniture until the battery is worth noticing.
           uint32_t ink = ${color_text_dim};
           if (pct >= 0 && !id(batt_charging).state) {
-            if (pct <= 10)      ink = ${color_error};
+            if (pct <= 10) ink = ${color_error};
             else if (pct <= 20) ink = ${color_low};
           }
           lv_obj_set_style_text_color(id(lbl_status), lv_color_hex(ink), 0);
@@ -1022,6 +1040,36 @@ script:
       # If the answer never comes at all, this is the way out.
       - delay: 20s
       - lambda: 'if (id(toast_wait)) lv_obj_set_hidden(id(toast_box), true);'
+
+  # Leave the starting-up screen the moment Grocy has said anything at all -
+  # a list, or a reason there is no list. Called from paint_msg, so it is
+  # reached from every path that ends a sync and from the 15 s tick, rather
+  # than being bolted onto each of them separately.
+  - id: startup_check
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(starting_up) && !id(busy) &&
+                     (id(last_sync_ms) > 0 || !id(grocy_ok));
+          then:
+            - lambda: 'id(starting_up) = false;'
+            - lvgl.page.show: main_page
+
+  # And leave it anyway after ${startup_grace}. A panel that never gets past
+  # "Starting Up" tells you nothing; the list with an error under it at least
+  # says what is wrong and keeps retrying.
+  - id: startup_timeout
+    then:
+      - delay: ${startup_grace}
+      - if:
+          condition:
+            lambda: 'return id(starting_up);'
+          then:
+            - lambda: |-
+                ESP_LOGW("bulk", "Grocy had not answered within ${startup_grace}");
+                id(starting_up) = false;
+            - lvgl.page.show: main_page
 
   # ---------------------------------------------------------------------------
   # Housekeeping.
@@ -1136,8 +1184,11 @@ lvgl:
           # It covers a strip of whatever page is underneath for four
           # seconds; taps in that strip should still reach the page.
           clickable: false
-          align: TOP_MID
-          y: ${banner_h}
+          # At the bottom, where a hand reaching for a button is already
+          # looking, and where it is out of the way of the count it is
+          # reporting on.
+          align: BOTTOM_MID
+          y: ${toast_dy}
           width: ${toast_w}
           height: ${toast_h}
           radius: ${row_r}
@@ -1202,28 +1253,53 @@ lvgl:
                         src: basil_leaf
                         x: ${leaf_x}
                         align: LEFT_MID
-                    - label:
-                        id: lbl_page
-                        text: "Bulk"
+                    # Signal and charge. The home screen does not name itself
+                    # - "Basil" is already there, and "Bulk" under it was a
+                    # label on the thing you are looking at - so this sits on
+                    # the middle line with the brand.
+                    #
+                    # The container is a fixed width with its contents packed
+                    # to the right, for the same reason the row counts are:
+                    # LVGL aligns an object once, at creation, and a label
+                    # that loses a digit would otherwise walk across it.
+                    - obj:
+                        id: status_row
                         x: ${page_title_x}
-                        y: ${page_title_dy}
-                        align: RIGHT_MID
-                        text_color: ${color_text_dim}
-                        text_font: ${font_page}
-                    # Signal and charge, under the page name. Fixed width with
-                    # the text right-aligned inside it, for the same reason the
-                    # row counts are: LVGL aligns an object once, and this one
-                    # changes width every time the percentage loses a digit.
-                    - label:
-                        id: lbl_status
-                        text: ""
-                        x: ${page_title_x}
-                        y: ${status_dy}
                         align: RIGHT_MID
                         width: ${status_w}
-                        text_align: RIGHT
-                        text_color: ${color_text_dim}
-                        text_font: ${font_footer}
+                        height: ${wifi_bar_h4}
+                        bg_opa: TRANSP
+                        border_width: 0
+                        pad_all: 0
+                        scrollable: false
+                        layout:
+                          type: flex
+                          flex_flow: ROW
+                          flex_align_main: end
+                          flex_align_cross: end
+                          pad_column: ${status_gap}
+                        widgets:
+                          # Four bars, drawn. A Material glyph would have to be
+                          # baked into the icon font at a size that matched the
+                          # text beside it; four rectangles need no font at all.
+                          - obj:
+                              id: wifi_bars
+                              width: ${wifi_bars_w}
+                              height: ${wifi_bar_h4}
+                              bg_opa: TRANSP
+                              border_width: 0
+                              pad_all: 0
+                              scrollable: false
+                              widgets:
+                                - obj: {id: wifi_b1, align: BOTTOM_LEFT, x: 0, width: "${wifi_bar_w}", height: "${wifi_bar_h1}", radius: 2, bg_color: "${color_bg}", bg_opa: COVER, border_width: 0, pad_all: 0}
+                                - obj: {id: wifi_b2, align: BOTTOM_LEFT, x: 10, width: "${wifi_bar_w}", height: "${wifi_bar_h2}", radius: 2, bg_color: "${color_bg}", bg_opa: COVER, border_width: 0, pad_all: 0}
+                                - obj: {id: wifi_b3, align: BOTTOM_LEFT, x: 20, width: "${wifi_bar_w}", height: "${wifi_bar_h3}", radius: 2, bg_color: "${color_bg}", bg_opa: COVER, border_width: 0, pad_all: 0}
+                                - obj: {id: wifi_b4, align: BOTTOM_LEFT, x: 30, width: "${wifi_bar_w}", height: "${wifi_bar_h4}", radius: 2, bg_color: "${color_bg}", bg_opa: COVER, border_width: 0, pad_all: 0}
+                          - label:
+                              id: lbl_status
+                              text: ""
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
 
               # --- The list ---
               # Anchored directly under the banner and sized to its rows. Seven
@@ -2041,27 +2117,6 @@ lvgl:
                         align: CENTER
                         text_color: ${color_text}
                         text_font: font_icons
-              # While anything is in flight the refresh icon is replaced by
-              # a spinner in its own place - so something on screen is moving
-              # for as long as the work lasts, and not only while the list is
-              # empty enough to spare the middle for it.
-              - spinner:
-                  id: busy_spinner
-                  hidden: true
-                  clickable: false
-                  align: BOTTOM_RIGHT
-                  x: ${icon_x2}
-                  y: -20
-                  width: ${tap_target}
-                  height: ${tap_target}
-                  spin_time: 1000ms
-                  arc_length: 60deg
-                  arc_width: ${spinner_arc}
-                  arc_color: ${color_bg_dark}
-                  indicator:
-                    arc_width: ${spinner_arc}
-                    arc_color: ${color_text}
-
               - button:
                   id: btn_settings
                   align: BOTTOM_RIGHT
@@ -2084,6 +2139,55 @@ lvgl:
                         align: CENTER
                         text_color: ${color_text}
                         text_font: font_icons
+
+    # -------------------------------------------------------------------------
+    # Starting up. The same shape as Basil Capture's: a title, a spinner, and
+    # one line saying which part of the wait this is.
+    # -------------------------------------------------------------------------
+    - id: boot_page
+      bg_color: ${color_bg}
+      bg_opa: COVER
+      widgets:
+        - obj:
+            align: CENTER
+            width: 80%
+            height: SIZE_CONTENT
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            layout:
+              type: flex
+              flex_flow: COLUMN
+              flex_align_main: center
+              flex_align_cross: center
+              pad_row: ${boot_pad_row}
+            widgets:
+              - label:
+                  text: "Starting Up"
+                  width: 100%
+                  text_align: CENTER
+                  text_color: ${color_text}
+                  text_font: ${font_brand}
+              - spinner:
+                  id: boot_spinner
+                  width: ${tap_target}
+                  height: ${tap_target}
+                  spin_time: 1200ms
+                  arc_length: 60deg
+                  arc_width: ${spinner_arc}
+                  arc_color: ${color_bg_dark}
+                  indicator:
+                    arc_width: ${spinner_arc}
+                    arc_color: ${color_text}
+              - label:
+                  id: lbl_boot
+                  text: "waiting for wifi..."
+                  width: 100%
+                  text_align: CENTER
+                  long_mode: WRAP
+                  text_color: ${color_text_dim}
+                  text_font: ${font_label}
 
     # -------------------------------------------------------------------------
     # One item, blown up. Four targets in a 2x2 grid rather than a row: four
@@ -2183,9 +2287,13 @@ lvgl:
               # One button per amount, rather than a "1" and a configurable
               # second one. Four fixed numbers are read at a glance and are
               # always the same four, which a per-product step never was.
+              #
+              # Two to a line, at the same size as the two below them: four
+              # across this screen were 150 px each, which clipped their own
+              # labels and asked for a fingertip nobody has.
               - button:
                   id: btn_item_take1
-                  width: ${item_take_w}
+                  width: ${item_btn_w}
                   height: ${item_btn_h}
                   radius: ${item_btn_r}
                   bg_color: ${color_bg_dark}
@@ -2209,7 +2317,7 @@ lvgl:
                         text_font: ${font_done}
               - button:
                   id: btn_item_take2
-                  width: ${item_take_w}
+                  width: ${item_btn_w}
                   height: ${item_btn_h}
                   radius: ${item_btn_r}
                   bg_color: ${color_bg_dark}
@@ -2233,7 +2341,7 @@ lvgl:
                         text_font: ${font_done}
               - button:
                   id: btn_item_take3
-                  width: ${item_take_w}
+                  width: ${item_btn_w}
                   height: ${item_btn_h}
                   radius: ${item_btn_r}
                   bg_color: ${color_bg_dark}
@@ -2257,7 +2365,7 @@ lvgl:
                         text_font: ${font_done}
               - button:
                   id: btn_item_take4
-                  width: ${item_take_w}
+                  width: ${item_btn_w}
                   height: ${item_btn_h}
                   radius: ${item_btn_r}
                   bg_color: ${color_bg_dark}

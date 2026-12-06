@@ -201,6 +201,17 @@ inline bool parse_stock_detail(const std::string &body, float *amount,
 /// voltage does not track its charge anywhere near linearly - two thirds of
 /// this curve lives between 3.65 V and 3.98 V - so a straight line from 3.3 to
 /// 4.2 would read about 40% when the pack is actually half empty.
+// How many of four bars a signal strength is worth. The thresholds are the
+// ones everything else uses, so a panel beside a phone agrees with it.
+inline int wifi_bars(float rssi) {
+  if (std::isnan(rssi)) return -1;
+  if (rssi >= -55) return 4;
+  if (rssi >= -65) return 3;
+  if (rssi >= -75) return 2;
+  if (rssi >= -85) return 1;
+  return 0;
+}
+
 inline int battery_percent(float volts) {
   static const int kCurve[21] = {3262, 3390, 3467, 3554, 3619, 3659, 3686,
                                  3710, 3731, 3752, 3774, 3797, 3827, 3855,
