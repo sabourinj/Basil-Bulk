@@ -3,7 +3,7 @@
 A touch panel for the household things that come in a case and get used one at
 a time. You buy 48 AA batteries at Costco, you scan the case once, and from
 then on **this screen is where "how many are left?" is answered and
-corrected** — on a **reTerminal D1001** (ESP32-P4, 800x1280, 10")
+corrected** — on a **reTerminal D1001** (ESP32-P4, 800x1280, 8")
 running [ESPHome](https://esphome.io/), talking straight to
 [Grocy](https://grocy.info/).
 
@@ -15,7 +15,7 @@ paper towels. Nobody prints a barcode on battery number 31.
 
 ```
 [reTerminal D1001]  ---- HTTPS/HTTP ---->  [Grocy]
-   ESP32-P4, 10"                             REST API
+   ESP32-P4, 8"                              REST API
    reads the list, draws it,
    consumes and corrects stock
 ```
@@ -59,33 +59,45 @@ stand in front of the screen.
 
 ## The screens
 
-**The list.** Seven items a page, biggest thing on the row being the count.
+**The list.** Six items a page, biggest thing on the row being the count.
 A `−` button on each row takes one off the shelf — the common case, one tap,
 no navigation. An amber dot appears when a count is at or under the product's
 Grocy minimum. The footer pages through, refreshes, and opens settings.
 
-**An item.** Tap anywhere else on a row. The name and count blown up, and four
+**The status line** is the bottom of that footer, and it is the one place the
+panel explains itself: what a sync is doing and how far it has got, what Grocy
+refused, what has not been tagged yet, and otherwise how old the counts above
+it are — two lines when it needs them. While anything is in flight the refresh
+icon beside it turns into a spinner, so something on screen is moving for as
+long as the work lasts, not only while the list is empty.
+
+**An item.** Tap anywhere else on a row. The name and count blown up, and six
 things you can do:
 
 | Button | What it does in Grocy |
 |--------|-----------------------|
-| Take 1 | `POST /stock/products/{id}/consume`, amount 1 |
-| Take N | the same, amount = that product's step (see below) |
+| Take 1 / 2 / 3 / 4 | `POST /stock/products/{id}/consume`, that amount |
 | Set count | `POST /stock/products/{id}/inventory` — an inventory correction |
 | 🛒 | `POST /stock/shoppinglist/add-product` |
+
+Every one of them answers. A dark chip appears the moment you tap, saying what
+is being asked of Grocy, and Grocy's answer replaces it in green or red —
+**Took 2 AA battery**, or Grocy's own words for why it refused. The chip is
+drawn on LVGL's top layer rather than on a page, so it is visible from
+wherever the tap was made.
 
 **Set count** is the one that matters for bulk. Consuming is "one came off the
 shelf"; setting the count is "I just counted, there are 31", and Grocy records
 it as the inventory correction it is rather than as a consume that never
 happened. The keypad is the whole lower screen.
 
-*Take N*: Grocy's own per-product **quick consume amount** when that is more
-than 1, and `default_step` (5) when it is the Grocy default of 1 — so a
-48-pack gets a sensible "take a handful" button without anything being
-configured per product.
-
 **Settings.** How often to re-read the counts, the backlight timeout, and
 **Resync products** for when you have just ticked the userfield on something.
+
+**The banner's second line** is wifi signal and battery percent, read from the
+panel's own hardware: the charge-detect pin, and GPIO18 through the board's
+2:1 divider mapped to a percentage by Seeed's discharge curve. It goes amber
+under 20% and red under 10%, unless it is on the charger.
 
 ## Repo layout
 
@@ -195,7 +207,7 @@ AA battery             31  Pieces  <- low
 Dishwasher tabs        44  Pieces
 Paper towels            6  Rolls
 
-3 item(s), 1 page(s) of 7 on the panel.
+3 item(s), 1 page(s) of 6 on the panel.
 
 Largest response read: 18,402 bytes (the panel's product_buffer is 65,536).
 ```
@@ -227,7 +239,7 @@ response waits instead of being dropped.
 | Thing | Value | Why it is a wall |
 |-------|-------|------------------|
 | `max_items` | 32 | The item arrays are fixed-size globals. Past this the panel drops the extras and **says so on screen** rather than quietly showing a short list. |
-| `list_rows` | 7 | LVGL widgets in ESPHome are declared in YAML; there is no runtime creation. The list is seven real rows that get repainted, and the rest is paging. A new size profile that changes this has to add the matching row blocks. |
+| `list_rows` | 6 | LVGL widgets in ESPHome are declared in YAML; there is no runtime creation. The list is six real rows that get repainted, and the rest is paging. A new size profile that changes this has to add the matching row blocks. |
 | `page_size` / `product_buffer` | 20 / 64 kB | A product page bigger than the buffer arrives truncated and will not parse. The panel detects exactly this and says *"Product list too big — lower page_size"*; `bulk_preview.py` tells you the real number first. |
 | Landscape | — | The size profile is laid out for portrait. Rotating to 90/270 leaves room for about three rows, so `list_rows` has to come down with it. |
 

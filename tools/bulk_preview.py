@@ -22,14 +22,14 @@ import argparse
 import sys
 
 from basil_bulk_rules import (as_num, bulk_products, fmt_amount, is_low,
-                              take_step, unit_for)
+                              unit_for)
 from grocy import Grocy, GrocyError, resolve
 
 # These mirror the substitutions of the same name in hmi/basil-bulk.yaml.
 DEFAULT_FIELD = "bulk"
 DEFAULT_PAGE_SIZE = 20
 DEFAULT_MAX_ITEMS = 32
-DEFAULT_STEP = 5.0
+LIST_ROWS = 6
 PRODUCT_BUFFER = 65536
 
 
@@ -99,28 +99,27 @@ def main() -> int:
         product_id = int(as_num(product.get("id"), 0))
         status, detail = grocy.stock_detail(product_id)
         if status != 200 or not isinstance(detail, dict):
-            rows.append((product.get("name", "?"), None, "", False, 0.0))
+            rows.append((product.get("name", "?"), None, "", False))
             continue
         amount = as_num(detail.get("stock_amount"), 0.0)
         unit_obj = detail.get("quantity_unit_stock") or {}
         unit = unit_for(amount, str(unit_obj.get("name") or ""),
                         str(unit_obj.get("name_plural") or ""))
         minimum = as_num((detail.get("product") or {}).get("min_stock_amount"), 0.0)
-        step = take_step(product.get("quick_consume_amount"), DEFAULT_STEP)
         rows.append((str(product.get("name") or "?"), amount, unit,
-                     is_low(amount, minimum), step))
+                     is_low(amount, minimum)))
 
     width = max(len(name) for name, *_ in rows)
     print(f"{'ITEM'.ljust(width)}  {'LEFT':>8}  UNIT")
     print("-" * (width + 20))
-    for name, amount, unit, low, step in rows:
+    for name, amount, unit, low in rows:
         flag = "  <- low" if low else ""
         print(f"{name.ljust(width)}  {fmt_amount(amount):>8}  {unit}{flag}")
 
     print()
+    pages = (len(rows) + LIST_ROWS - 1) // LIST_ROWS
     print(f"{len(rows)} item(s), "
-          f"{(len(rows) + 6) // 7} page(s) of 7 on the panel.")
-    print(f"Take buttons: 1, and {', '.join(sorted({fmt_amount(r[4]) for r in rows}))}.")
+          f"{pages} page(s) of {LIST_ROWS} on the panel.")
 
     print(f"\nLargest response read: {biggest_page:,} bytes "
           f"(the panel's product_buffer is {PRODUCT_BUFFER:,}).")

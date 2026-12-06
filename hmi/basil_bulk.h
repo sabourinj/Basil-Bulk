@@ -133,7 +133,7 @@ inline std::string grocy_error(const std::string &body, const char *fallback) {
 inline int parse_products(const std::string &body, int max_items,
                           size_t json_capacity, const char *bulk_field,
                           int *count, int *ids, std::string *names,
-                          float *amounts, float *mins, float *steps,
+                          float *amounts, float *mins,
                           bool *truncated) {
   BASIL_JSON_DOC(doc, json_capacity);
   if (deserializeJson(doc, body)) return -1;
@@ -166,7 +166,6 @@ inline int parse_products(const std::string &body, int max_items,
     // Grocy's per-product "quick consume amount". It defaults to 1, which
     // makes a second take button pointless, so the caller substitutes its own
     // step for anything not greater than 1.
-    steps[i] = jnum(p["quick_consume_amount"], 1.0f);
     (*count)++;
   }
   return seen;
@@ -191,6 +190,32 @@ inline bool parse_stock_detail(const std::string &body, float *amount,
                    jstr(root["quantity_unit_stock"]["name_plural"]));
   *min = jnum(root["product"]["min_stock_amount"], *min);
   return true;
+}
+
+/// Battery percentage from the pack voltage, in volts.
+///
+/// The table is Seeed's own discharge curve for this unit's 2500 mAh cell,
+/// lifted verbatim from their BSP (battery_level_percent_table in
+/// Seeed-Studio/reTerminal-D1001, components/esp32_p4_re_terminal_d1001/src):
+/// 21 points in millivolts, one every 5%, interpolated between. A LiPo's
+/// voltage does not track its charge anywhere near linearly - two thirds of
+/// this curve lives between 3.65 V and 3.98 V - so a straight line from 3.3 to
+/// 4.2 would read about 40% when the pack is actually half empty.
+inline int battery_percent(float volts) {
+  static const int kCurve[21] = {3262, 3390, 3467, 3554, 3619, 3659, 3686,
+                                 3710, 3731, 3752, 3774, 3797, 3827, 3855,
+                                 3880, 3901, 3915, 3934, 3958, 3978, 4047};
+  if (std::isnan(volts)) return -1;
+  int mv = (int) (volts * 1000.0f);
+  if (mv < kCurve[0]) return 0;
+  for (int i = 1; i < 21; i++) {
+    if (mv < kCurve[i]) {
+      int span = kCurve[i] - kCurve[i - 1];
+      if (span <= 0) return i * 5;
+      return (i - 1) * 5 + (5 * (mv - kCurve[i - 1])) / span;
+    }
+  }
+  return 100;
 }
 
 }  // namespace basil_bulk

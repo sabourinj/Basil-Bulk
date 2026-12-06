@@ -123,12 +123,6 @@ substitutions:
   # shows up as an error rather than a hang.
   http_timeout: 8s
 
-  # The second take button on the item page uses the product's Grocy "quick
-  # consume amount" when that is more than one, and this when it isn't - so a
-  # 48-pack of batteries gets a sensible "take a handful" button without
-  # anything being configured per product.
-  default_step: "5"
-
   # --- Basil brand palette ---------------------------------------------------
   # Taken from the Basil app's theme (Basil/app/.../ui/theme/Color.kt) by way
   # of Basil Capture, so the two panels on the same wall are the same object.
@@ -170,6 +164,7 @@ esphome:
           if (id(refresh_idx) < 0) id(refresh_idx) = 0;
           if (id(refresh_idx) > 4) id(refresh_idx) = 4;
       - script.execute: sync_settings_widgets
+      - script.execute: paint_status
       - script.execute: render_list
       # Wait for an address before asking Grocy for anything. Nothing else
       # holds boot here: Basil Capture's MQTT component blocks its setup until
@@ -181,6 +176,12 @@ esphome:
           condition:
             wifi.connected:
           timeout: 60s
+      # And then a moment more. wifi.connected means associated with an
+      # address, which is not the same as a working network: DNS has usually
+      # not answered anything yet, and the first TLS handshake of a boot tends
+      # to be the one that fails. The retry below would cover it, but a clean
+      # first sync beats a visible error followed by a recovery.
+      - delay: 3s
       - script.execute: full_sync
       - script.execute: screen_sleep
 
@@ -247,6 +248,28 @@ http_request:
   # key that can empty your inventory, and turning off certificate checking
   # should be a thing you chose.
 
+# --- Signal and charge --------------------------------------------------------
+# The battery's volts and the charger's state are board facts and live in the
+# device profile; these two are not. Both are named, so a Home Assistant that
+# adopts the panel over the api: block above gets them for free - which is the
+# only thing this firmware publishes anywhere.
+sensor:
+  - platform: wifi_signal
+    id: wifi_rssi
+    name: "Wi-Fi signal"
+    update_interval: 60s
+
+  - platform: template
+    id: batt_pct
+    name: "Battery"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    device_class: battery
+    update_interval: 60s
+    lambda: |-
+      if (std::isnan(id(batt_volts).state)) return (float) NAN;
+      return (float) basil_bulk::battery_percent(id(batt_volts).state);
+
 # --- State -------------------------------------------------------------------
 # The bulk list lives in parallel fixed arrays rather than a vector of structs:
 # ESPHome globals are plain C++ members and this keeps every one of them a type
@@ -276,10 +299,6 @@ globals:
   # The product's Grocy minimum stock amount; 0 means "no minimum set", which
   # is why the low dot tests for > 0 before comparing.
   - id: item_min
-    type: float[${max_items}]
-    restore_value: no
-  # The second take button's amount for this product.
-  - id: item_step
     type: float[${max_items}]
     restore_value: no
 
@@ -393,6 +412,12 @@ globals:
     type: bool
     restore_value: no
     initial_value: "false"
+  # A toast that is waiting on Grocy rather than reporting on it: a different
+  # colour, and it stays up until the answer replaces it.
+  - id: toast_wait
+    type: bool
+    restore_value: no
+    initial_value: "false"
 
   # --- Settings, kept in flash -----------------------------------------------
   # Amount refresh interval as an index: 0=30 s 1=1 min 2=2 min 3=5 min
@@ -470,7 +495,7 @@ script:
                   int seen = basil_bulk::parse_products(
                       body, ${max_items}, ${product_buffer}, "${grocy_bulk_field}",
                       &id(item_count), id(item_id), id(item_name), id(item_amount),
-                      id(item_min), id(item_step), &id(scan_truncated));
+                      id(item_min), &id(scan_truncated));
 
                   if (seen < 0) {
                     // Almost always the page outgrew ${product_buffer} and
@@ -479,7 +504,7 @@ script:
                              (unsigned) body.size(), ${product_buffer});
                     id(grocy_ok) = false;
                     id(busy) = false;
-                    id(empty_msg) = "Product list too big - lower page_size";
+                    id(empty_msg) = "Product list too big\nLower page_size and reflash";
                     id(render_list).execute();
                     return;
                   }
@@ -528,6 +553,9 @@ script:
           id(busy) = true;
           id(amt_idx) = 0;
           id(amt_end) = id(item_count) - 1;
+      # Before the first request, not after it: the spinner is the answer to
+      # the tap on the refresh button.
+      - script.execute: paint_msg
       - script.execute: fetch_amount
 
   - id: refresh_one
@@ -817,37 +845,78 @@ script:
           show(id(sync_bar), id(busy));
           if (id(busy)) lv_bar_set_value(id(sync_bar), pct < 0 ? 0 : pct, LV_ANIM_OFF);
 
-          // The middle of an empty list is the only place this panel has to
-          // explain itself, so it says which of the three empties this is -
-          // or, while a sync is running, how far it has got.
-          if (total == 0) {
-            char work[64];
-            std::string msg;
-            if (phase_two) {
-              snprintf(work, sizeof(work), "Reading counts... %d of %d",
-                       id(amt_idx) + 1, id(item_count));
-              msg = work;
-            } else if (id(busy)) {
-              snprintf(work, sizeof(work), "Reading Grocy... %d products",
-                       id(scan_offset));
-              msg = work;
-            } else {
-              msg = id(empty_msg);
-              if (msg.empty())
-                msg = id(grocy_ok) ? "No bulk items yet - tick the '${grocy_bulk_field}' "
-                                     "field on a product in Grocy"
-                                   : "Reading Grocy...";
-            }
-            lv_label_set_text(id(lbl_empty), msg.c_str());
-          }
-          show(id(lbl_empty), total == 0);
-          // The spinner is for when there is nothing else on the screen to
-          // watch. Once rows exist, the bar under the banner says enough.
-          show(id(sync_spinner), id(busy) && total == 0);
+          // The big spinner is for an empty middle and nothing else: once
+          // there are rows, the one in the footer carries the same news
+          // without covering any of them. The one empty state that is NOT
+          // pending is a Grocy that answered perfectly and had nothing
+          // ticked; a spinner there would be a lie.
+          bool pending = id(busy) || !id(grocy_ok) || id(last_sync_ms) == 0;
+          show(id(sync_spinner), total == 0 && pending);
+      - script.execute: paint_msg
 
-          // Truncation is the one state where the list looks complete and
-          // isn't, so it gets the footer line to itself.
-          show(id(lbl_truncated), id(scan_truncated));
+  # The footer's status line - the one place this panel explains itself.
+  # Everything it knows about its own state is said here: what a sync is
+  # doing, what Grocy refused, what has not been tagged, and, when there is
+  # nothing to report, how old the counts above it are. Two lines when it
+  # needs them.
+  #
+  # It is painted on its own rather than from inside render_list so the 15 s
+  # tick can keep "updated 4 min ago" honest without repainting every row.
+  - id: paint_msg
+    then:
+      - lambda: |-
+          std::string msg;
+          char work[72];
+          uint32_t ink = ${color_text_dim};
+
+          if (id(busy) && id(amt_end) >= 0 && id(item_count) > 0) {
+            snprintf(work, sizeof(work), "Reading counts %d of %d",
+                     id(amt_idx) + 1, id(item_count));
+            msg = work;
+          } else if (id(busy)) {
+            snprintf(work, sizeof(work), "Reading Grocy... %d products",
+                     id(scan_offset));
+            msg = work;
+          } else if (!id(grocy_ok)) {
+            msg = id(empty_msg).empty() ? std::string("Can't reach Grocy") : id(empty_msg);
+            // An error with nothing after it reads as "this is as good as it
+            // gets". It isn't - so say what happens next. A message that
+            // already carries its own second line keeps it.
+            if (msg.find('\n') == std::string::npos)
+              msg += id(item_count) == 0 ? "\nRetrying every ${retry_secs}s"
+                                         : "\nShowing the last counts read";
+            ink = ${color_error};
+          } else if (id(last_sync_ms) == 0) {
+            msg = "Reading Grocy...";
+          } else if (id(item_count) == 0) {
+            msg = "Nothing tagged '${grocy_bulk_field}' yet\n"
+                  "Tick that field on a product in Grocy";
+          } else {
+            snprintf(work, sizeof(work), "%d item%s", id(item_count),
+                     id(item_count) == 1 ? "" : "s");
+            msg = work;
+            if (id(last_refresh_ms) > 0) {
+              uint32_t mins = (millis() - id(last_refresh_ms)) / 60000UL;
+              if (mins == 0) {
+                msg += ", just updated";
+              } else {
+                snprintf(work, sizeof(work), ", updated %u min ago", (unsigned) mins);
+                msg += work;
+              }
+            }
+            // The one state where the list looks complete and isn't.
+            if (id(scan_truncated)) {
+              msg += "\nOnly the first ${max_items} are shown";
+              ink = ${color_low};
+            }
+          }
+
+          lv_label_set_text(id(lbl_msg), msg.c_str());
+          lv_obj_set_style_text_color(id(lbl_msg), lv_color_hex(ink), 0);
+
+          // Something on screen moves for as long as the work lasts.
+          lv_obj_set_hidden(id(busy_spinner), !id(busy));
+          lv_obj_set_hidden(id(lbl_refresh_icon), id(busy));
 
   # The item page, repainted from sel_idx. Called on open and after every
   # amount refresh, so the big number tracks the list behind it.
@@ -860,14 +929,6 @@ script:
           lv_label_set_text(id(lbl_item_count), basil_bulk::fmt_amount(id(item_amount)[i]).c_str());
           lv_label_set_text(id(lbl_item_unit), id(item_unit)[i].c_str());
 
-          // The second take button's amount: the product's own Grocy quick
-          // consume amount when that is worth having, and ${default_step}
-          // when it is the Grocy default of 1.
-          float step = id(item_step)[i];
-          if (!(step > 1)) step = ${default_step};
-          std::string label = "Take " + basil_bulk::fmt_amount(step);
-          lv_label_set_text(id(lbl_item_takestep), label.c_str());
-
           // Re-center the name after its text changed: LVGL aligns an object
           // once at creation and lv_label_set_text() does not re-run that.
           lv_obj_update_layout(id(lbl_item_name));
@@ -879,6 +940,47 @@ script:
       - lvgl.page.show: item_page
       - script.execute: settings_autoclose
 
+  # The banner's second line: how well we are connected, and how much of the
+  # battery is left. Painted on the same 15 s tick as everything else rather
+  # than from the sensors' on_value, so the device profile stays free of
+  # behaviour and this file keeps every decision.
+  - id: paint_status
+    then:
+      - lambda: |-
+          std::string line;
+
+          // Wi-Fi first: a dash rather than a stale number when the radio is
+          // down, because "-54 dBm" next to "Can't reach Grocy" would send
+          // somebody to look at their router for no reason.
+          if (id(wifi_rssi).has_state() && !std::isnan(id(wifi_rssi).state)) {
+            char rf[24];
+            snprintf(rf, sizeof(rf), "%d dBm", (int) id(wifi_rssi).state);
+            line = rf;
+          } else {
+            line = "no wifi";
+          }
+
+          int pct = -1;
+          if (id(batt_volts).has_state())
+            pct = basil_bulk::battery_percent(id(batt_volts).state);
+
+          if (pct >= 0) {
+            char bt[32];
+            snprintf(bt, sizeof(bt), "   %d%%%s", pct,
+                     id(batt_charging).state ? " +" : "");
+            line += bt;
+          }
+
+          lv_label_set_text(id(lbl_status), line.c_str());
+
+          // The line is dim furniture until the battery is worth noticing.
+          uint32_t ink = ${color_text_dim};
+          if (pct >= 0 && !id(batt_charging).state) {
+            if (pct <= 10)      ink = ${color_error};
+            else if (pct <= 20) ink = ${color_low};
+          }
+          lv_obj_set_style_text_color(id(lbl_status), lv_color_hex(ink), 0);
+
   - id: paint_keypad
     then:
       - lambda: |-
@@ -886,19 +988,40 @@ script:
           lv_label_set_text(id(lbl_keypad_entry), s.c_str());
       - script.execute: settings_autoclose
 
-  # The strip under the banner that says what just happened. It overlays the
-  # list rather than displacing it, so no row moves under a thumb that is
-  # already on its way down.
+  # The strip that says what just happened. It lives on LVGL's top layer, not
+  # on a page, because the taps it answers are made on the item page and the
+  # keypad - a toast drawn on the list would be a reply delivered to an empty
+  # room. It overlays rather than displaces, so nothing moves under a thumb
+  # that is already on its way down.
   - id: toast_show
     mode: restart
     then:
       - lambda: |-
+          id(toast_wait) = false;
           lv_label_set_text(id(lbl_toast), id(toast_text).c_str());
           lv_obj_set_style_bg_color(id(toast_box),
               lv_color_hex(id(toast_bad) ? ${color_error} : ${color_success}), 0);
+          lv_obj_set_style_text_color(id(lbl_toast), lv_color_hex(${color_ink_dark}), 0);
           lv_obj_set_hidden(id(toast_box), false);
       - delay: 4s
       - lambda: 'lv_obj_set_hidden(id(toast_box), true);'
+
+  # The same strip, in the moment between the tap and Grocy's answer. Every
+  # action here is a round trip over wifi to a server that may be slow, and a
+  # button that does nothing visible for a second reads as a button that did
+  # not register. This one stays up until toast_show replaces it.
+  - id: toast_working
+    mode: restart
+    then:
+      - lambda: |-
+          id(toast_wait) = true;
+          lv_label_set_text(id(lbl_toast), id(toast_text).c_str());
+          lv_obj_set_style_bg_color(id(toast_box), lv_color_hex(${color_bg_dark}), 0);
+          lv_obj_set_style_text_color(id(lbl_toast), lv_color_hex(${color_text}), 0);
+          lv_obj_set_hidden(id(toast_box), false);
+      # If the answer never comes at all, this is the way out.
+      - delay: 20s
+      - lambda: 'if (id(toast_wait)) lv_obj_set_hidden(id(toast_box), true);'
 
   # ---------------------------------------------------------------------------
   # Housekeeping.
@@ -960,6 +1083,9 @@ script:
 interval:
   - interval: 15s
     then:
+      - script.execute: paint_status
+      # Keeps "updated 4 min ago" in the footer honest between refreshes.
+      - script.execute: paint_msg
       - lambda: |-
           if (id(busy)) return;
           static const uint32_t refresh_secs[] = {30, 60, 120, 300, 900};
@@ -999,6 +1125,41 @@ interval:
 # middle of an empty list and a red dot in the banner, because the rest of the
 # screen is still true until it comes back.
 lvgl:
+  # Above every page: the toast. The taps it answers happen on the item page
+  # and the keypad, so a toast belonging to the list would be a reply
+  # delivered to an empty room.
+  top_layer:
+    widgets:
+      - obj:
+          id: toast_box
+          hidden: true
+          # It covers a strip of whatever page is underneath for four
+          # seconds; taps in that strip should still reach the page.
+          clickable: false
+          align: TOP_MID
+          y: ${banner_h}
+          width: ${toast_w}
+          height: ${toast_h}
+          radius: ${row_r}
+          bg_color: ${color_success}
+          bg_opa: COVER
+          border_width: 0
+          pad_all: 12
+          scrollable: false
+          widgets:
+            - label:
+                id: lbl_toast
+                text: ""
+                align: CENTER
+                width: 100%
+                height: 60
+                text_align: CENTER
+                long_mode: DOT
+                # The pale green and red are the app's, and the app
+                # always pairs them with DeepPurple content.
+                text_color: ${color_ink_dark}
+                text_font: ${font_label}
+
   pages:
     - id: main_page
       bg_color: 0x000000
@@ -1045,9 +1206,24 @@ lvgl:
                         id: lbl_page
                         text: "Bulk"
                         x: ${page_title_x}
+                        y: ${page_title_dy}
                         align: RIGHT_MID
                         text_color: ${color_text_dim}
                         text_font: ${font_page}
+                    # Signal and charge, under the page name. Fixed width with
+                    # the text right-aligned inside it, for the same reason the
+                    # row counts are: LVGL aligns an object once, and this one
+                    # changes width every time the percentage loses a digit.
+                    - label:
+                        id: lbl_status
+                        text: ""
+                        x: ${page_title_x}
+                        y: ${status_dy}
+                        align: RIGHT_MID
+                        width: ${status_w}
+                        text_align: RIGHT
+                        text_color: ${color_text_dim}
+                        text_font: ${font_footer}
 
               # --- The list ---
               # Anchored directly under the banner and sized to its rows. Seven
@@ -1061,7 +1237,10 @@ lvgl:
                   height: SIZE_CONTENT
                   bg_opa: TRANSP
                   border_width: 0
-                  pad_all: ${row_gap}
+                  pad_top: ${list_pad_top}
+                  pad_bottom: ${list_pad_bottom}
+                  pad_left: ${row_gap}
+                  pad_right: ${row_gap}
                   scrollable: false
                   layout:
                     type: flex
@@ -1765,59 +1944,24 @@ lvgl:
                     arc_width: ${spinner_arc}
                     arc_color: ${color_text}
 
-              # Shown instead of the rows when there are none: loading, the
-              # Grocy error, or the nudge about the userfield.
+              # Every state this panel can be in is said here, in the
+              # footer, whether or not there are rows above it: what a sync is
+              # doing, what Grocy refused, what is missing, and - when there
+              # is nothing to report - how old the counts on screen are. It is
+              # anchored by its bottom edge, so a second line grows upward
+              # into empty space rather than pushing into the footer.
               - label:
-                  id: lbl_empty
+                  id: lbl_msg
                   text: "Reading Grocy..."
-                  align: CENTER
-                  width: 80%
-                  text_align: CENTER
-                  long_mode: WRAP
-                  text_color: ${color_text_dim}
-                  text_font: ${font_label}
-
-              # --- Toast ---
-              - obj:
-                  id: toast_box
-                  hidden: true
-                  align: TOP_MID
-                  y: ${banner_h}
-                  width: ${toast_w}
-                  height: ${toast_h}
-                  radius: ${row_r}
-                  bg_color: ${color_success}
-                  bg_opa: COVER
-                  border_width: 0
-                  pad_all: 12
-                  scrollable: false
-                  widgets:
-                    - label:
-                        id: lbl_toast
-                        text: ""
-                        align: CENTER
-                        width: 100%
-                        height: 60
-                        text_align: CENTER
-                        long_mode: DOT
-                        # The pale green and red are the app's, and the app
-                        # always pairs them with DeepPurple content.
-                        text_color: ${color_ink_dark}
-                        text_font: ${font_label}
-
-              # --- Footer: pager on the left, controls on the right ---
-              - label:
-                  id: lbl_truncated
-                  hidden: true
-                  text: "More than ${max_items} bulk items - only the first ${max_items} are shown"
                   align: BOTTOM_MID
                   y: -${footer_h}
                   width: 90%
                   text_align: CENTER
                   long_mode: WRAP
-                  text_color: ${color_low}
+                  text_color: ${color_text_dim}
                   text_font: ${font_footer}
 
+              # --- Footer: pager on the left, controls on the right ---
               - button:
                   id: btn_prev
                   hidden: true
@@ -1897,6 +2041,27 @@ lvgl:
                         align: CENTER
                         text_color: ${color_text}
                         text_font: font_icons
+              # While anything is in flight the refresh icon is replaced by
+              # a spinner in its own place - so something on screen is moving
+              # for as long as the work lasts, and not only while the list is
+              # empty enough to spare the middle for it.
+              - spinner:
+                  id: busy_spinner
+                  hidden: true
+                  clickable: false
+                  align: BOTTOM_RIGHT
+                  x: ${icon_x2}
+                  y: -20
+                  width: ${tap_target}
+                  height: ${tap_target}
+                  spin_time: 1000ms
+                  arc_length: 60deg
+                  arc_width: ${spinner_arc}
+                  arc_color: ${color_bg_dark}
+                  indicator:
+                    arc_width: ${spinner_arc}
+                    arc_color: ${color_text}
+
               - button:
                   id: btn_settings
                   align: BOTTOM_RIGHT
@@ -2015,9 +2180,12 @@ lvgl:
               pad_row: ${item_btn_gap}
               pad_column: ${item_btn_gap}
             widgets:
+              # One button per amount, rather than a "1" and a configurable
+              # second one. Four fixed numbers are read at a glance and are
+              # always the same four, which a per-product step never was.
               - button:
                   id: btn_item_take1
-                  width: ${item_btn_w}
+                  width: ${item_take_w}
                   height: ${item_btn_h}
                   radius: ${item_btn_r}
                   bg_color: ${color_bg_dark}
@@ -2029,6 +2197,8 @@ lvgl:
                       - lambda: |-
                           id(act_idx) = id(sel_idx);
                           id(act_amount) = 1;
+                          id(toast_text) = "Taking 1...";
+                      - script.execute: toast_working
                       - script.execute: consume_run
                       - script.execute: settings_autoclose
                   widgets:
@@ -2038,8 +2208,8 @@ lvgl:
                         text_color: ${color_text}
                         text_font: ${font_done}
               - button:
-                  id: btn_item_takestep
-                  width: ${item_btn_w}
+                  id: btn_item_take2
+                  width: ${item_take_w}
                   height: ${item_btn_h}
                   radius: ${item_btn_r}
                   bg_color: ${color_bg_dark}
@@ -2050,15 +2220,62 @@ lvgl:
                     then:
                       - lambda: |-
                           id(act_idx) = id(sel_idx);
-                          float step = id(item_step)[id(sel_idx)];
-                          if (!(step > 1)) step = ${default_step};
-                          id(act_amount) = step;
+                          id(act_amount) = 2;
+                          id(toast_text) = "Taking 2...";
+                      - script.execute: toast_working
                       - script.execute: consume_run
                       - script.execute: settings_autoclose
                   widgets:
                     - label:
-                        id: lbl_item_takestep
-                        text: "Take 5"
+                        text: "Take 2"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_done}
+              - button:
+                  id: btn_item_take3
+                  width: ${item_take_w}
+                  height: ${item_btn_h}
+                  radius: ${item_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lambda: |-
+                          id(act_idx) = id(sel_idx);
+                          id(act_amount) = 3;
+                          id(toast_text) = "Taking 3...";
+                      - script.execute: toast_working
+                      - script.execute: consume_run
+                      - script.execute: settings_autoclose
+                  widgets:
+                    - label:
+                        text: "Take 3"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_done}
+              - button:
+                  id: btn_item_take4
+                  width: ${item_take_w}
+                  height: ${item_btn_h}
+                  radius: ${item_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lambda: |-
+                          id(act_idx) = id(sel_idx);
+                          id(act_amount) = 4;
+                          id(toast_text) = "Taking 4...";
+                      - script.execute: toast_working
+                      - script.execute: consume_run
+                      - script.execute: settings_autoclose
+                  widgets:
+                    - label:
+                        text: "Take 4"
                         align: CENTER
                         text_color: ${color_text}
                         text_font: ${font_done}
@@ -2096,7 +2313,10 @@ lvgl:
                   shadow_width: 0
                   on_click:
                     then:
-                      - lambda: 'id(act_idx) = id(sel_idx);'
+                      - lambda: |-
+                          id(act_idx) = id(sel_idx);
+                          id(toast_text) = "Adding to the list...";
+                      - script.execute: toast_working
                       - script.execute: list_add_run
                       - script.execute: settings_autoclose
                   widgets:
@@ -2443,6 +2663,9 @@ lvgl:
                   shadow_width: 0
                   on_click:
                           then:
+                            - lambda: |-
+                                id(toast_text) = "Setting the count...";
+                            - script.execute: toast_working
                             - script.execute: inventory_run
                   widgets:
                     - label:

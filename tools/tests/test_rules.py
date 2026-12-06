@@ -15,7 +15,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 from basil_bulk_rules import (as_num, bulk_products, fmt_amount, is_low,
-                              is_ticked, take_step, unit_for)
+                              is_ticked, unit_for)
 
 
 def product(**kwargs):
@@ -148,17 +148,6 @@ class TestIsLow(unittest.TestCase):
     def test_unknown_amount_is_not_low(self):
         # Nothing has been read yet; an amber dot would be a guess.
         self.assertFalse(is_low(float("nan"), 4))
-
-
-class TestTakeStep(unittest.TestCase):
-    def test_grocys_quick_consume_wins_when_it_is_useful(self):
-        self.assertEqual(take_step("4", 5), 4.0)
-
-    def test_the_grocy_default_of_one_falls_back(self):
-        # A "Take 1" button beside a "Take 1" button helps nobody.
-        self.assertEqual(take_step("1", 5), 5.0)
-        self.assertEqual(take_step(None, 5), 5.0)
-        self.assertEqual(take_step("0", 5), 5.0)
 
 
 if __name__ == "__main__":

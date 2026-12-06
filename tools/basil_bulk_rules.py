@@ -111,14 +111,3 @@ def is_low(amount: float | None, minimum: float) -> bool:
     if amount is None or math.isnan(amount):
         return False
     return amount <= minimum
-
-
-def take_step(quick_consume_amount: Any, default_step: float) -> float:
-    """The second take button's amount.
-
-    Grocy's per-product "quick consume amount" defaults to 1, which would make
-    a second take button pointless, so anything not greater than 1 falls back
-    to the panel's own step.
-    """
-    step = as_num(quick_consume_amount, 1.0)
-    return step if step > 1 else default_step
