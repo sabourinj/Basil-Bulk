@@ -106,12 +106,12 @@ substitutions:
   row_r: "20"
   row_gap: "10"
   # The scroll window: where it starts, and how tall it is. 136 is the banner
-  # plus air; 912 takes it to 1048, which is clear of a two-line status line
-  # whose top edge is about 1070. 912 over a row pitch of 142 shows six rows
-  # and part of a seventh, and that part is the whole affordance - it is what
-  # tells you the list goes on.
+  # plus air; 1022 takes it to 1158, sixteen clear of a two-line status line.
+  # 1022 over a row pitch of 142 shows seven rows and part of an eighth, and
+  # that part is the whole affordance - it is what tells you the list goes
+  # on. It grew when the refresh and settings icons left the footer.
   list_y: "136"
-  list_h: "912"
+  list_h: "1022"
   # Inside a row: the name column on the left, then the count, then the take
   # button pinned to the right edge.
   row_name_w: 48%
@@ -137,7 +137,10 @@ substitutions:
 
   # Footer: the pager (left arrow, "1 / 3", right arrow) and the two round
   # buttons opposite it.
-  footer_h: "128"
+  # The status line is all that is left down there, so it sits near the edge
+  # rather than above a row of buttons that moved to the banner. Two lines of
+  # it reach up to about 1174, which is what ${list_h} stops short of.
+  status_line_y: "-24"
   pager_btn: "88"
   pager_btn_r: "44"
   pager_x: "40"

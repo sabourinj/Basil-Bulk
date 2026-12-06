@@ -70,18 +70,19 @@ Up** tells you less than a list with an error under it.
 **The list.** Scrolls by touch, biggest thing on the row being the count.
 A `−` button on each row takes one off the shelf — the common case, one tap,
 no navigation. An amber dot appears when a count is at or under the product's
-Grocy minimum. The footer refreshes and opens settings.
+Grocy minimum. Refresh and settings sit in the banner's top right, where
+every other Basil panel keeps them.
 
 All `max_items` rows exist as real widgets and LVGL scrolls the window over
-them — six and a bit are visible, and that bit of a seventh is the whole
+them — seven and a bit are visible, and that bit of an eighth is the whole
 affordance. It was a pager until it wasn't: declaring every row costs a fixed
 amount of RAM, and the ceiling was already `max_items`, so there was nothing
 to be gained by repainting one screenful. Dragging a row scrolls rather than
 taps it, because LVGL hands the gesture up the scroll chain once it passes
 the threshold.
 
-**The status line** is the bottom of that footer, and it is the one place the
-panel explains itself: what a sync is doing and how far it has got, what Grocy
+**The status line** has the bottom of the screen to itself, and it is the
+one place the panel explains itself: what a sync is doing and how far it has got, what Grocy
 refused, what has not been tagged yet, and otherwise how old the counts above
 it are — two lines when it needs them. No spinner: a sync that is reporting
 its own progress in words does not also need something turning next to it.

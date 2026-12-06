@@ -1376,7 +1376,7 @@ lvgl:
                     # that loses a digit would otherwise walk across it.
                     - obj:
                         id: status_row
-                        x: ${page_title_x}
+                        x: ${icon_x3}
                         align: RIGHT_MID
                         clickable: false
                         width: ${status_w}
@@ -1423,6 +1423,52 @@ lvgl:
                                 - obj: {id: batt_body, align: LEFT_MID, x: 0, width: "${batt_body_w}", height: "${batt_body_h}", radius: 4, bg_opa: TRANSP, border_width: 2, border_color: "${color_text_dim}", pad_all: 0}
                                 - obj: {id: batt_fill, align: LEFT_MID, x: "${batt_fill_x}", width: "${batt_fill_w}", height: "${batt_fill_h}", radius: 2, bg_color: "${color_text}", bg_opa: COVER, border_width: 0, pad_all: 0}
                                 - obj: {id: batt_nub, align: LEFT_MID, x: "${batt_body_w}", width: "${batt_nub_w}", height: "${batt_nub_h}", radius: 2, bg_color: "${color_text_dim}", bg_opa: COVER, border_width: 0, pad_all: 0}
+
+                    # Refresh and settings sit up here, at the same two
+                    # offsets Basil Capture uses, so the two panels are the
+                    # same object to a hand that already knows one. The
+                    # signal and charge move left to icon_x3 to make room.
+                    - button:
+                        id: btn_refresh
+                        align: RIGHT_MID
+                        x: ${icon_x2}
+                        width: ${tap_target}
+                        height: ${tap_target}
+                        radius: ${tap_target_r}
+                        bg_opa: TRANSP
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            - script.execute: refresh_amounts
+                        widgets:
+                          - label:
+                              id: lbl_refresh_icon
+                              text: "\U0000e5d5"
+                              align: CENTER
+                              text_color: ${color_text}
+                              text_font: font_icons
+                    - button:
+                        id: btn_settings
+                        align: RIGHT_MID
+                        x: ${icon_x1}
+                        width: ${tap_target}
+                        height: ${tap_target}
+                        radius: ${tap_target_r}
+                        bg_opa: TRANSP
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            - script.execute: sync_settings_widgets
+                            - lvgl.page.show: settings_page
+                            - script.execute: settings_autoclose
+                        widgets:
+                          - label:
+                              text: "\U0000e8b8"
+                              align: CENTER
+                              text_color: ${color_text}
+                              text_font: font_icons
 
               # --- The list ---
               # Anchored directly under the banner and sized to its rows. Seven
@@ -4086,57 +4132,12 @@ lvgl:
                   id: lbl_msg
                   text: "Reading Grocy..."
                   align: BOTTOM_MID
-                  y: -${footer_h}
+                  y: ${status_line_y}
                   width: 90%
                   text_align: CENTER
                   long_mode: WRAP
                   text_color: ${color_text_dim}
                   text_font: ${font_footer}
-
-              # --- Footer: pager on the left, controls on the right ---
-              - button:
-                  id: btn_refresh
-                  align: BOTTOM_RIGHT
-                  x: ${icon_x2}
-                  y: -20
-                  width: ${tap_target}
-                  height: ${tap_target}
-                  radius: ${tap_target_r}
-                  bg_opa: TRANSP
-                  border_width: 0
-                  shadow_width: 0
-                  on_click:
-                    then:
-                      - script.execute: refresh_amounts
-                  widgets:
-                    - label:
-                        id: lbl_refresh_icon
-                        text: "\U0000e5d5"
-                        align: CENTER
-                        text_color: ${color_text}
-                        text_font: font_icons
-              - button:
-                  id: btn_settings
-                  align: BOTTOM_RIGHT
-                  x: ${icon_x1}
-                  y: -20
-                  width: ${tap_target}
-                  height: ${tap_target}
-                  radius: ${tap_target_r}
-                  bg_opa: TRANSP
-                  border_width: 0
-                  shadow_width: 0
-                  on_click:
-                    then:
-                      - script.execute: sync_settings_widgets
-                      - lvgl.page.show: settings_page
-                      - script.execute: settings_autoclose
-                  widgets:
-                    - label:
-                        text: "\U0000e8b8"
-                        align: CENTER
-                        text_color: ${color_text}
-                        text_font: font_icons
 
     # -------------------------------------------------------------------------
     # Starting up. The same shape as Basil Capture's: a title, a spinner, and
