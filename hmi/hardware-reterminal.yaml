@@ -49,7 +49,7 @@ substitutions:
   leaf_x: "186"
   page_title_x: "-36"
   # The page name and, under it on the main page, the battery and signal line.
-  status_w: "220"
+  status_w: "120"
   # The wifi bars, drawn rather than set in a font. Four bars 8 px wide on a
   # 10 px pitch is 38 across, and the tallest matches the text beside it.
   wifi_bar_w: "8"
@@ -59,6 +59,21 @@ substitutions:
   wifi_bar_h3: "21"
   wifi_bar_h4: "27"
   status_gap: "14"
+  # Taller than the tallest thing in it. LVGL clips children to their parent,
+  # and this row was exactly as tall as the bars - which cut the bottom off
+  # anything beside them that was not.
+  status_row_h: "36"
+  # The battery, drawn beside them for the same reason: an outline with a bar
+  # in it is read without being parsed. 44 of body plus a 5 px nub is 49, and
+  # the fill is the body less its 2 px border and a 2 px inset on each side.
+  batt_icon_w: "49"
+  batt_body_w: "44"
+  batt_body_h: "24"
+  batt_fill_x: "4"
+  batt_fill_w: "36"
+  batt_fill_h: "16"
+  batt_nub_w: "5"
+  batt_nub_h: "11"
   # The gap between title, spinner and line on the starting-up screen.
   boot_pad_row: "40"
 

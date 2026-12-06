@@ -103,14 +103,15 @@ happened. The keypad is the whole lower screen.
 **Resync products** for when you have just ticked the userfield on something.
 
 **The banner** is the brand on the left and, on the right, four signal bars
-and the battery percentage, read from the panel's own hardware: the
-charge-detect pin, and GPIO18 through the board's 2:1 divider mapped to a
-percentage by Seeed's discharge curve. The percentage goes amber under 20%
-and red under 10%, unless it is on the charger. The bars are four drawn
-rectangles rather than a glyph, so no icon font has to carry them at a size
-that matches the text beside them. The home screen does not name itself —
-*Basil* is already there, and *Bulk* under it was a label on the thing you
-were looking at; the other pages do say which they are.
+and a battery, read from the panel's own hardware: the charge-detect pin, and
+GPIO18 through the board's 2:1 divider mapped to a percentage by Seeed's
+discharge curve. The battery fills amber under 20%, red under 10%, and green
+on the charger; an empty outline means no reading yet, which is a different
+thing from a flat battery and looks like one. Both are drawn rectangles
+rather than glyphs, so no icon font has to carry them at a size that matches
+anything else. The home screen does not name itself — *Basil* is already
+there, and *Bulk* under it was a label on the thing you were looking at; the
+other pages do say which they are.
 
 ## Repo layout
 

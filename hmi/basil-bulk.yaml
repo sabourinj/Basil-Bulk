@@ -314,6 +314,18 @@ globals:
     type: float[${max_items}]
     restore_value: no
 
+  # Which half of a sync is running: 0 nothing, 1 the product scan, 2 the
+  # per-item counts. It used to be inferred from amt_end and item_count, and
+  # the inference was wrong in exactly the case that matters: on a resync,
+  # amt_end still held the last refresh's end, so the moment the scan found
+  # its first product the footer started reporting "Reading counts 5 of 2".
+  # A sync that has two phases should say which one it is in, not be guessed
+  # at from the cursors of the one before it.
+  - id: sync_phase
+    type: int
+    restore_value: no
+    initial_value: "0"
+
   # Which page of the list is on screen, 0-based.
   - id: page_idx
     type: int
@@ -475,6 +487,7 @@ script:
     then:
       - lambda: |-
           id(busy) = true;
+          id(sync_phase) = 1;
           id(last_try_ms) = millis();
           id(item_count) = 0;
           id(scan_offset) = 0;
@@ -506,6 +519,7 @@ script:
                     ESP_LOGE("bulk", "Product page: HTTP %d", response->status_code);
                     id(grocy_ok) = false;
                     id(busy) = false;
+                    id(sync_phase) = 0;
                     id(empty_msg) = response->status_code == 401 || response->status_code == 403
                         ? std::string("Grocy rejected the API key")
                         : std::string("Grocy error ") + std::to_string(response->status_code);
@@ -525,6 +539,7 @@ script:
                              (unsigned) body.size(), ${product_buffer});
                     id(grocy_ok) = false;
                     id(busy) = false;
+                    id(sync_phase) = 0;
                     id(empty_msg) = "Product list too big\nLower page_size and reflash";
                     id(render_list).execute();
                     return;
@@ -559,6 +574,7 @@ script:
                   ESP_LOGE("bulk", "Product page: no answer from Grocy");
                   id(grocy_ok) = false;
                   id(busy) = false;
+                  id(sync_phase) = 0;
                   id(empty_msg) = "Can't reach Grocy";
                   id(render_list).execute();
 
@@ -572,6 +588,7 @@ script:
     then:
       - lambda: |-
           id(busy) = true;
+          id(sync_phase) = 2;
           id(amt_idx) = 0;
           id(amt_end) = id(item_count) - 1;
       # Before the first request, not after it: the spinner is the answer to
@@ -632,6 +649,7 @@ script:
                           id(fetch_amount).execute();
                         } else {
                           id(busy) = false;
+                          id(sync_phase) = 0;
                           id(last_refresh_ms) = millis();
                         }
                         id(render_list).execute();
@@ -642,11 +660,13 @@ script:
                         ESP_LOGE("bulk", "Stock detail: no answer from Grocy");
                         id(grocy_ok) = false;
                         id(busy) = false;
+                        id(sync_phase) = 0;
                         id(empty_msg) = "Can't reach Grocy";
                         id(render_list).execute();
           else:
             - lambda: |-
                 id(busy) = false;
+                id(sync_phase) = 0;
                 id(last_refresh_ms) = millis();
                 id(render_list).execute();
                 id(paint_item).execute();
@@ -853,7 +873,7 @@ script:
           // --- Are we mid-sync, and how far along? ---
           // Phase two knows its total exactly (one request per item we have
           // already found). Phase one does not, and cannot: see product_total.
-          bool phase_two = id(busy) && id(amt_end) >= 0 && id(item_count) > 0;
+          bool phase_two = id(busy) && id(sync_phase) == 2 && id(item_count) > 0;
           int pct = -1;
           if (phase_two) {
             pct = (int) (100.0f * id(amt_idx) / id(item_count));
@@ -890,7 +910,7 @@ script:
           char work[72];
           uint32_t ink = ${color_text_dim};
 
-          if (id(busy) && id(amt_end) >= 0 && id(item_count) > 0) {
+          if (id(busy) && id(sync_phase) == 2 && id(item_count) > 0) {
             snprintf(work, sizeof(work), "Reading counts %d of %d",
                      id(amt_idx) + 1, id(item_count));
             msg = work;
@@ -898,6 +918,10 @@ script:
             snprintf(work, sizeof(work), "Reading Grocy... %d products",
                      id(scan_offset));
             msg = work;
+          } else if (id(last_try_ms) == 0) {
+            // Nothing has been asked of Grocy yet, so there is nothing to
+            // report about it. Same reason as above.
+            msg = "Reading Grocy...";
           } else if (!id(grocy_ok)) {
             msg = id(empty_msg).empty() ? std::string("Can't reach Grocy") : id(empty_msg);
             // An error with nothing after it reads as "this is as good as it
@@ -907,8 +931,6 @@ script:
               msg += id(item_count) == 0 ? "\nRetrying every ${retry_secs}s"
                                          : "\nShowing the last counts read";
             ink = ${color_error};
-          } else if (id(last_sync_ms) == 0) {
-            msg = "Reading Grocy...";
           } else if (id(item_count) == 0) {
             msg = "Nothing tagged '${grocy_bulk_field}' yet\n"
                   "Tick that field on a product in Grocy";
@@ -981,23 +1003,28 @@ script:
             lv_obj_set_style_bg_color(bar[b],
                 lv_color_hex(bars > b ? ${color_text} : ${color_bg}), 0);
 
+          // The charge fills the outline. An empty outline is "no reading
+          // yet", which is a different thing from a flat battery and has to
+          // look like one.
           int pct = -1;
           if (id(batt_volts).has_state())
             pct = basil_bulk::battery_percent(id(batt_volts).state);
 
-          char line[24] = "";
-          if (pct >= 0)
-            snprintf(line, sizeof(line), "%d%%%s", pct,
-                     id(batt_charging).state ? " +" : "");
-          lv_label_set_text(id(lbl_status), line);
+          if (pct < 0) {
+            lv_obj_set_hidden(id(batt_fill), true);
+          } else {
+            lv_obj_set_hidden(id(batt_fill), false);
+            int w = (${batt_fill_w} * pct) / 100;
+            // A sliver rather than nothing: 1% left is not the same as flat.
+            if (w < 3 && pct > 0) w = 3;
+            lv_obj_set_width(id(batt_fill), w);
 
-          // Dim furniture until the battery is worth noticing.
-          uint32_t ink = ${color_text_dim};
-          if (pct >= 0 && !id(batt_charging).state) {
-            if (pct <= 10) ink = ${color_error};
-            else if (pct <= 20) ink = ${color_low};
+            uint32_t ink = ${color_text};
+            if (id(batt_charging).state) ink = ${color_success};
+            else if (pct <= 10)          ink = ${color_error};
+            else if (pct <= 20)          ink = ${color_low};
+            lv_obj_set_style_bg_color(id(batt_fill), lv_color_hex(ink), 0);
           }
-          lv_obj_set_style_text_color(id(lbl_status), lv_color_hex(ink), 0);
 
   - id: paint_keypad
     then:
@@ -1050,7 +1077,13 @@ script:
       - if:
           condition:
             lambda: |-
-              return id(starting_up) && !id(busy) &&
+              // last_try_ms is what makes this a report rather than a guess.
+              // grocy_ok starts false - nothing has been asked yet, so
+              // nothing has succeeded - and testing it alone sent this screen
+              // away in the first frame, before the radio had even
+              // associated. It is stamped when full_sync starts, so this is
+              // "an attempt has been made and is over".
+              return id(starting_up) && !id(busy) && id(last_try_ms) > 0 &&
                      (id(last_sync_ms) > 0 || !id(grocy_ok));
           then:
             - lambda: 'id(starting_up) = false;'
@@ -1102,7 +1135,12 @@ script:
       - lambda: 'id(keypad_buf).clear();'
       - lvgl.page.show: main_page
 
-  - id: sync_settings_widgets
+  # The two value labels under the sliders, and nothing else. This is what a
+  # slider's on_value calls. It used to call the script below, which writes
+  # to the sliders - and a slider written to fires on_value, which called it
+  # again: one "Script 'sync_settings_widgets' is already running!" per tap
+  # on the gear, and a paint abandoned halfway each time.
+  - id: paint_settings_labels
     then:
       - lambda: |-
           static const char* refresh_names[] = {"30 s", "1 min", "2 min", "5 min", "15 min"};
@@ -1116,6 +1154,12 @@ script:
           if (s > 6) s = 6;
           lv_label_set_text(id(lbl_refresh_value), refresh_names[r]);
           lv_label_set_text(id(lbl_sleep_value), sleep_names[s]);
+
+  # The whole page from the stored values, sliders included. For opening the
+  # page and for boot - never from a drag, which is where the loop was.
+  - id: sync_settings_widgets
+    then:
+      - script.execute: paint_settings_labels
       - lvgl.slider.update:
           id: slider_refresh
           value: !lambda 'return id(refresh_idx);'
@@ -1152,7 +1196,10 @@ interval:
           // this the panel would sit on its error until somebody walked over
           // and tapped Resync, because the scheduled sync is ${resync_hours} h
           // away and the amount refresh below needs items to refresh.
-          if (id(item_count) == 0 &&
+          // Not while starting up: on_boot owns the first sync and is still
+          // waiting for the radio. Firing one early fails, stamps last_try_ms
+          // and takes the starting-up screen down with it.
+          if (!id(starting_up) && id(item_count) == 0 &&
               now - id(last_try_ms) >= (uint32_t) ${retry_secs} * 1000UL) {
             ESP_LOGI("bulk", "Nothing on screen yet - retrying the product sync");
             id(full_sync).execute();
@@ -1266,8 +1313,9 @@ lvgl:
                         id: status_row
                         x: ${page_title_x}
                         align: RIGHT_MID
+                        clickable: false
                         width: ${status_w}
-                        height: ${wifi_bar_h4}
+                        height: ${status_row_h}
                         bg_opa: TRANSP
                         border_width: 0
                         pad_all: 0
@@ -1276,7 +1324,7 @@ lvgl:
                           type: flex
                           flex_flow: ROW
                           flex_align_main: end
-                          flex_align_cross: end
+                          flex_align_cross: center
                           pad_column: ${status_gap}
                         widgets:
                           # Four bars, drawn. A Material glyph would have to be
@@ -1295,11 +1343,21 @@ lvgl:
                                 - obj: {id: wifi_b2, align: BOTTOM_LEFT, x: 10, width: "${wifi_bar_w}", height: "${wifi_bar_h2}", radius: 2, bg_color: "${color_bg}", bg_opa: COVER, border_width: 0, pad_all: 0}
                                 - obj: {id: wifi_b3, align: BOTTOM_LEFT, x: 20, width: "${wifi_bar_w}", height: "${wifi_bar_h3}", radius: 2, bg_color: "${color_bg}", bg_opa: COVER, border_width: 0, pad_all: 0}
                                 - obj: {id: wifi_b4, align: BOTTOM_LEFT, x: 30, width: "${wifi_bar_w}", height: "${wifi_bar_h4}", radius: 2, bg_color: "${color_bg}", bg_opa: COVER, border_width: 0, pad_all: 0}
-                          - label:
-                              id: lbl_status
-                              text: ""
-                              text_color: ${color_text_dim}
-                              text_font: ${font_footer}
+                          # The battery, to match. Body, then fill, then
+                          # nub: the list is the z-order, and the fill has to
+                          # be drawn over the outline it sits inside.
+                          - obj:
+                              id: batt_icon
+                              width: ${batt_icon_w}
+                              height: ${wifi_bar_h4}
+                              bg_opa: TRANSP
+                              border_width: 0
+                              pad_all: 0
+                              scrollable: false
+                              widgets:
+                                - obj: {id: batt_body, align: LEFT_MID, x: 0, width: "${batt_body_w}", height: "${batt_body_h}", radius: 4, bg_opa: TRANSP, border_width: 2, border_color: "${color_text_dim}", pad_all: 0}
+                                - obj: {id: batt_fill, align: LEFT_MID, x: "${batt_fill_x}", width: "${batt_fill_w}", height: "${batt_fill_h}", radius: 2, bg_color: "${color_text}", bg_opa: COVER, border_width: 0, pad_all: 0}
+                                - obj: {id: batt_nub, align: LEFT_MID, x: "${batt_body_w}", width: "${batt_nub_w}", height: "${batt_nub_h}", radius: 2, bg_color: "${color_text_dim}", bg_opa: COVER, border_width: 0, pad_all: 0}
 
               # --- The list ---
               # Anchored directly under the banner and sized to its rows. Seven
@@ -2806,6 +2864,11 @@ lvgl:
                   align: LEFT_MID
                   text_color: ${color_text}
                   text_font: ${font_brand}
+              - image:
+                  id: img_leaf_settings
+                  src: basil_leaf
+                  x: ${leaf_x}
+                  align: LEFT_MID
               - label:
                   text: "Settings"
                   x: ${page_title_x}
@@ -2855,14 +2918,17 @@ lvgl:
                   on_value:
                     then:
                       - lambda: 'id(refresh_idx) = (int) x;'
-                      - script.execute: sync_settings_widgets
+                      - script.execute: paint_settings_labels
                       - script.execute: settings_autoclose
 
-              - obj:
+              # A label, not an obj: an obj carries the theme's background
+              # and border, and at 10 x ${settings_spacer_h} that is a small
+              # pale dot under each slider rather than the gap it was meant
+              # to be. A label has no background at all.
+              - label:
+                  text: ""
                   width: 10
                   height: ${settings_spacer_h}
-                  bg_opa: TRANSP
-                  border_width: 0
 
               - label:
                   text: "Screen backlight timeout"
@@ -2888,17 +2954,20 @@ lvgl:
                   on_value:
                     then:
                       - lambda: 'id(screen_timeout_idx) = (int) x;'
-                      - script.execute: sync_settings_widgets
+                      - script.execute: paint_settings_labels
                       - script.execute: settings_autoclose
                   on_release:
                     then:
                       - script.execute: screen_sleep
 
-              - obj:
+              # A label, not an obj: an obj carries the theme's background
+              # and border, and at 10 x ${settings_spacer_h} that is a small
+              # pale dot under each slider rather than the gap it was meant
+              # to be. A label has no background at all.
+              - label:
+                  text: ""
                   width: 10
                   height: ${settings_spacer_h}
-                  bg_opa: TRANSP
-                  border_width: 0
 
               # Re-read WHICH products are bulk. The amount refresh runs on its
               # own; this is the one for "I just ticked the box in Grocy".
