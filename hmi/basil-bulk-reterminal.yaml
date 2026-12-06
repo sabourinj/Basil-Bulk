@@ -1,0 +1,15 @@
+# Dashboard stub for the reTerminal D1001.
+#
+# The ESPHome dashboard builds a file, and it cannot pass `-s device ...`, so
+# each board gets six lines that set the substitution and include the real
+# config. From a terminal you never need this file:
+#
+#   esphome -s device reterminal run basil-bulk.yaml
+#
+# Everything - behaviour, screens, the Grocy client - is in basil-bulk.yaml.
+# The board and its size profile are in hardware-reterminal.yaml.
+substitutions:
+  device: reterminal
+
+packages:
+  bulk: !include basil-bulk.yaml

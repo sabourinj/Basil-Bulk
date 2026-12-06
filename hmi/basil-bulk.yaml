@@ -1,0 +1,2471 @@
+# =============================================================================
+# Basil Bulk - HMI (ESPHome)
+# =============================================================================
+# A touch panel for the household things that come in a case and get used one
+# at a time: AA batteries, paper towels, dishwasher tabs, dog poop bags. You
+# buy 48 at Costco, you scan the case once with Basil Capture, and from then on
+# this screen is where "how many are left?" is answered and corrected.
+#
+# It talks to Grocy over its REST API and to nothing else. No Pi, no MQTT, no
+# broker, no Home Assistant in the path - the panel IS the client. If Grocy is
+# up, this works; if it isn't, this says so.
+#
+# Build it:
+#
+#   esphome -s device reterminal run basil-bulk.yaml
+#
+# or, from the ESPHome dashboard, which cannot pass -s, open the stub
+# basil-bulk-reterminal.yaml instead. The split between this file and
+# hardware-${device}.yaml is the same one Basil Capture uses: this file owns
+# every decision, that file owns every fact about the board and every number
+# the layout is drawn at. A second panel only needs its own hardware profile.
+#
+# --- What counts as a bulk item ----------------------------------------------
+# A product shows up here when its `${grocy_bulk_field}` userfield is ticked in
+# Grocy (Manage master data -> Products -> the product -> the checkbox). That
+# is the whole flag. tools/setup_userfield.py creates the field for you.
+#
+# --- Where the "48" comes from ------------------------------------------------
+# Nowhere in here. Grocy already knows a case holds 48: either the case barcode
+# carries an amount of 48, or the product has a case -> piece quantity-unit
+# conversion. Either way Grocy's stock for that product is already counted in
+# single batteries, and this panel only ever reads that number and subtracts
+# from it. Nothing about a pack size is stored on this device, which is why a
+# count corrected in the Grocy web UI, by Basil Capture, or by the Basil phone
+# app is instantly the same count here - there is only ever one number.
+#
+# --- What a tap does ----------------------------------------------------------
+#   the - button on a row      POST /stock/products/{id}/consume  amount 1
+#   Take N on the item page    the same, amount = that product's step
+#   Set count                  POST /stock/products/{id}/inventory new_amount
+#   Shopping list              POST /stock/shoppinglist/add-product
+# Consume is the ordinary "one came off the shelf". Set count is the recount
+# that fixes drift - it is an inventory correction in Grocy, not a consume, so
+# the stock journal says what it was.
+#
+# --- How it reads Grocy --------------------------------------------------------
+# Two phases, because Grocy has no "list me the products with this userfield
+# ticked" endpoint - userfields are attached to each row after any query
+# filter runs, so the filtering has to happen here:
+#
+#   1. Product sync (boot, Resync, and every ${resync_hours} h): page through
+#      /objects/products ${page_size} at a time, keeping the ones whose
+#      userfield is ticked. Paged rather than fetched whole because the whole
+#      list of a well-used Grocy is a few hundred KB and this device has to
+#      buffer and parse whatever it asks for in one piece.
+#   2. Amount refresh (after the sync, on the refresh timer, and after every
+#      action): GET /stock/products/{id} for each item kept. One small request
+#      each, bounded by ${max_items}, and the one that runs after an action
+#      asks only about the product that changed.
+#
+# First flash over USB-C; afterwards OTA.
+# =============================================================================
+
+packages:
+  # ESPHome expands substitutions in an !include path (the include is deferred
+  # and resolved during the substitution pass), so this is how one file can
+  # serve several boards. `device` has no default on purpose: leaving it out
+  # should fail the build rather than quietly flash the wrong board's pin map.
+  hardware: !include hardware-${device}.yaml
+
+substitutions:
+  # --- Grocy -----------------------------------------------------------------
+  # The API root, INCLUDING /api and with no trailing slash:
+  #   http://grocy.local/api        a reverse-proxied install
+  #   http://10.0.0.5:9283/api      the grocy-docker default port
+  # It lives in secrets.yaml with the key, because it says where your house's
+  # inventory is. Plain http on the LAN is the common case; for https see
+  # verify_ssl in the http_request: block below.
+  grocy_url: !secret grocy_url
+
+  # The product userfield that flags an item as bulk. A checkbox field, so its
+  # value is the string "1" when ticked and null when it isn't. Change this
+  # only if you name the field something else in Grocy - and then change it in
+  # tools/ too, or the helper scripts will look at the wrong field.
+  grocy_bulk_field: bulk
+
+  # Which Grocy shopping list the cart button adds to. 1 is the default list.
+  grocy_list_id: "1"
+
+  # --- Sync shape ------------------------------------------------------------
+  # Products per request during the product sync. Every page has to fit in
+  # ${product_buffer} bytes once Grocy has attached each row's userfields; 20
+  # rows of a typical product (~1 kB each, more if you write long descriptions)
+  # sits well inside 64 kB. If the log says the product list wouldn't parse,
+  # this is the number to drop.
+  page_size: "20"
+  product_buffer: "65536"
+  # One product's stock detail: the product object, both quantity units, the
+  # barcodes and the last prices. Comfortably under 16 kB.
+  detail_buffer: "16384"
+  # Enough for an error body or a consume's booking array, which we don't read.
+  action_buffer: "4096"
+
+  # The hard ceiling on how many bulk items this panel holds. It is a ceiling
+  # because the arrays below are fixed - and 32 is already five pages of
+  # paging. If you tick more than this in Grocy the extras are dropped and the
+  # screen says so rather than quietly showing a short list.
+  max_items: "32"
+
+  # How often to re-read the list of WHICH products are bulk (as opposed to
+  # how many are left). Ticking the userfield on a new product is rare, so
+  # this is slow on purpose; the Resync button on the Settings page is there
+  # for when you have just ticked one.
+  resync_hours: "6"
+
+  # Per-request timeout. Grocy on a Pi answers in well under a second; this is
+  # loose enough to survive it being busy and tight enough that a dead server
+  # shows up as an error rather than a hang.
+  http_timeout: 8s
+
+  # The second take button on the item page uses the product's Grocy "quick
+  # consume amount" when that is more than one, and this when it isn't - so a
+  # 48-pack of batteries gets a sensible "take a handful" button without
+  # anything being configured per product.
+  default_step: "5"
+
+  # --- Basil brand palette ---------------------------------------------------
+  # Taken from the Basil app's theme (Basil/app/.../ui/theme/Color.kt) by way
+  # of Basil Capture, so the two panels on the same wall are the same object.
+  # Everything with an app name beside it is that value to the digit.
+  color_bg: "0x5D3A50"         # app DeepPurple: the body, everywhere
+  color_bg_dark: "0x422939"    # app DarkerHeaderPurple: banner, rows, offline
+  color_success: "0xA5D6A7"    # app SuccessGreen
+  color_error: "0xEF9A9A"      # app ErrorRed
+  color_text: "0xFFFFFF"       # app Color.White
+  color_text_dim: "0xD3D3D3"   # app Color.LightGray: units, secondary text
+  # The app pairs its two pale colors with DeepPurple content wherever it uses
+  # them - a SuccessGreen chip has a DeepPurple label. The toast here is a
+  # flood of one of those colors, so it takes the same dark ink: white on
+  # 0xA5D6A7 is about 1.9:1 and unreadable from across a kitchen.
+  color_ink_dark: "0x5D3A50"
+  # A row that is at or under its Grocy minimum gets a dot in this. Amber, not
+  # red: red is for "this failed", and a low cupboard has not failed.
+  color_low: "0xFFCC80"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  name_add_mac_suffix: false
+  # The parsing and formatting the lambdas below lean on. See the file's own
+  # header for why it exists rather than living inline.
+  includes:
+    - basil_bulk.h
+  # priority -100 runs late: ESPHome holds boot here until Wi-Fi is up, so the
+  # first thing we do already has a network. The short delay lets the first
+  # LVGL layout pass settle before anything is repainted over it.
+  on_boot:
+    priority: -100
+    then:
+      - lvgl.page.show: main_page
+      - delay: 500ms
+      - lambda: |-
+          if (id(screen_timeout_idx) < 0) id(screen_timeout_idx) = 0;
+          if (id(screen_timeout_idx) > 6) id(screen_timeout_idx) = 6;
+          if (id(refresh_idx) < 0) id(refresh_idx) = 0;
+          if (id(refresh_idx) > 4) id(refresh_idx) = 4;
+      - script.execute: sync_settings_widgets
+      - script.execute: render_list
+      - script.execute: full_sync
+      - script.execute: screen_sleep
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${friendly_name} Setup"
+
+captive_portal:
+
+ota:
+  - platform: esphome
+
+# The Basil sprig, drawn in the banner of every page. Full-color: RGB565 plus
+# alpha_channel keeps the PNG's anti-aliased transparency instead of flattening
+# it to one color, so no image_recolor is applied when it's drawn. The source
+# is 804x615; the device profile scales it to suit its banner.
+image:
+  - platform: file
+    file: basil_logo.png
+    id: basil_leaf
+    resize: ${logo_size}
+    type: RGB565
+    transparency: alpha_channel
+
+# --- The Grocy connection ----------------------------------------------------
+# One component, used by every request below. The API key is sent per request
+# (request_headers) rather than here, because ESPHome has no component-level
+# header option.
+#
+# max_concurrent_requests stays at 1 deliberately. Every flow in this file is a
+# chain - fetch a page, then the next page; consume, then re-read that one
+# product - and letting two of them overlap would let a stale amount land after
+# a fresh one. It also keeps peak memory to one buffer.
+http_request:
+  id: grocy_http
+  useragent: basil-bulk
+  timeout: ${http_timeout}
+  max_concurrent_requests: 1
+  # The default 512 makes a 64 kB product page a lot of small reads.
+  buffer_size_rx: 4096
+  # Three times the timeout plus a second, by default. Left alone on purpose.
+  #
+  # If your Grocy is behind https with a certificate from your own CA, either
+  # point ca_certificate_path: at its PEM or set verify_ssl: false here. It is
+  # left at the default (verify) rather than pre-disabled: this panel carries a
+  # key that can empty your inventory, and turning off certificate checking
+  # should be a thing you chose.
+
+# --- State -------------------------------------------------------------------
+# The bulk list lives in parallel fixed arrays rather than a vector of structs:
+# ESPHome globals are plain C++ members and this keeps every one of them a type
+# ESPHome can declare without a helper header. Index i is the same item in all
+# of them, and ${max_items} is the length of every one.
+globals:
+  # How many of the arrays are filled. The only thing that says a slot is real.
+  - id: item_count
+    type: int
+    restore_value: no
+    initial_value: "0"
+  - id: item_id
+    type: int[${max_items}]
+    restore_value: no
+  - id: item_name
+    type: std::string[${max_items}]
+    restore_value: no
+  # The stock unit's name, already pluralised for the amount shown beside it.
+  - id: item_unit
+    type: std::string[${max_items}]
+    restore_value: no
+  # What Grocy says is left. NAN until the first amount refresh answers for
+  # this item, and the row draws a dash for NAN rather than a confident 0.
+  - id: item_amount
+    type: float[${max_items}]
+    restore_value: no
+  # The product's Grocy minimum stock amount; 0 means "no minimum set", which
+  # is why the low dot tests for > 0 before comparing.
+  - id: item_min
+    type: float[${max_items}]
+    restore_value: no
+  # The second take button's amount for this product.
+  - id: item_step
+    type: float[${max_items}]
+    restore_value: no
+
+  # Which page of the list is on screen, 0-based.
+  - id: page_idx
+    type: int
+    restore_value: no
+    initial_value: "0"
+  # The item the item page is showing, or -1 when it is showing nothing.
+  - id: sel_idx
+    type: int
+    restore_value: no
+    initial_value: "-1"
+  # The item an in-flight action is about. Separate from sel_idx because a row
+  # button acts on an item without opening it.
+  - id: act_idx
+    type: int
+    restore_value: no
+    initial_value: "-1"
+  # How much the in-flight consume is taking, so the toast can say it.
+  - id: act_amount
+    type: float
+    restore_value: no
+    initial_value: "1"
+
+  # --- Product sync cursor ---------------------------------------------------
+  - id: scan_offset
+    type: int
+    restore_value: no
+    initial_value: "0"
+  - id: scan_more
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # True when Grocy had more ticked products than ${max_items}.
+  - id: scan_truncated
+    type: bool
+    restore_value: no
+    initial_value: "false"
+
+  # --- Amount refresh cursor -------------------------------------------------
+  # The amount refresh walks amt_idx up to and including amt_end. A full
+  # refresh is 0..item_count-1; the refresh after an action is one item, so
+  # both ends are that item. One script, one parser, two callers.
+  - id: amt_idx
+    type: int
+    restore_value: no
+    initial_value: "0"
+  - id: amt_end
+    type: int
+    restore_value: no
+    initial_value: "-1"
+
+  # Whether the last thing we asked Grocy for arrived. Drives the banner dot
+  # and the empty-list message.
+  - id: grocy_ok
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # What to say in the middle of an empty list: loading, unreachable, or the
+  # "nothing is ticked" nudge.
+  - id: empty_msg
+    type: std::string
+    restore_value: no
+  # True while a sync or refresh is in flight: the refresh timer skips its turn
+  # rather than stacking another walk on top of one already running.
+  - id: busy
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # millis() of the last completed amount refresh and the last product sync.
+  - id: last_refresh_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  - id: last_sync_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+
+  # The keypad's digits, as typed. Empty means nothing typed yet.
+  - id: keypad_buf
+    type: std::string
+    restore_value: no
+
+  # Toast contents, set before the toast script is executed.
+  - id: toast_text
+    type: std::string
+    restore_value: no
+  - id: toast_bad
+    type: bool
+    restore_value: no
+    initial_value: "false"
+
+  # --- Settings, kept in flash -----------------------------------------------
+  # Amount refresh interval as an index: 0=30 s 1=1 min 2=2 min 3=5 min
+  # 4=15 min. There is no "never": a panel showing a count from an hour ago
+  # with no way to tell is worse than one that costs a few requests.
+  - id: refresh_idx
+    type: int
+    restore_value: yes
+    initial_value: "1"
+  # Screen timeout as an index: 0=15 s 1=30 s 2=1 min 3=2 min 4=5 min
+  # 5=10 min 6=Never.
+  - id: screen_timeout_idx
+    type: int
+    restore_value: yes
+    initial_value: "2"
+
+
+# --- Scripts -----------------------------------------------------------------
+# Every flow in this file is a chain: an action, then the request it makes,
+# then whatever its answer says to do next. The next step is kicked off from
+# inside on_response with id(some_script).execute() rather than by the actions
+# that follow the request, because that is true whether or not the HTTP action
+# blocks its automation until the response lands.
+#
+# The scripts that issue one request per item are `mode: queued` for the same
+# reason: a run started from the previous run's on_response waits for that run
+# to finish instead of being dropped the way `mode: single` would drop it.
+script:
+  # ---------------------------------------------------------------------------
+  # Phase one: WHICH products are bulk.
+  # ---------------------------------------------------------------------------
+  - id: full_sync
+    mode: restart
+    then:
+      - lambda: |-
+          id(busy) = true;
+          id(item_count) = 0;
+          id(scan_offset) = 0;
+          id(scan_truncated) = false;
+          id(sel_idx) = -1;
+          id(page_idx) = 0;
+          id(empty_msg) = "Reading Grocy...";
+      - script.execute: render_list
+      - script.execute: fetch_products
+
+  # One page of products. Re-executes itself for the next page until Grocy
+  # returns a short page (the end of the list) or we run out of slots.
+  - id: fetch_products
+    mode: queued
+    then:
+      - http_request.get:
+          url: !lambda |-
+            return std::string("${grocy_url}/objects/products?order=name&limit=${page_size}&offset=") +
+                   std::to_string(id(scan_offset));
+          request_headers:
+            GROCY-API-KEY: !secret grocy_api_key
+            Accept: application/json
+          capture_response: true
+          max_response_buffer_size: ${product_buffer}
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code != 200) {
+                    ESP_LOGE("bulk", "Product page: HTTP %d", response->status_code);
+                    id(grocy_ok) = false;
+                    id(busy) = false;
+                    id(empty_msg) = response->status_code == 401 || response->status_code == 403
+                        ? std::string("Grocy rejected the API key")
+                        : std::string("Grocy error ") + std::to_string(response->status_code);
+                    id(render_list).execute();
+                    return;
+                  }
+
+                  int seen = basil_bulk::parse_products(
+                      body, ${max_items}, ${product_buffer}, "${grocy_bulk_field}",
+                      &id(item_count), id(item_id), id(item_name), id(item_amount),
+                      id(item_min), id(item_step), &id(scan_truncated));
+
+                  if (seen < 0) {
+                    // Almost always the page outgrew ${product_buffer} and
+                    // arrived cut in half. Say which knob fixes it.
+                    ESP_LOGE("bulk", "Product page would not parse (%u bytes of %d buffer) - lower page_size",
+                             (unsigned) body.size(), ${product_buffer});
+                    id(grocy_ok) = false;
+                    id(busy) = false;
+                    id(empty_msg) = "Product list too big - lower page_size";
+                    id(render_list).execute();
+                    return;
+                  }
+
+                  id(grocy_ok) = true;
+                  id(scan_offset) += seen;
+                  ESP_LOGI("bulk", "Products %d..%d: %d bulk so far",
+                           id(scan_offset) - seen, id(scan_offset), id(item_count));
+
+                  // A full page means there is probably another one. A short
+                  // page is the end of the list.
+                  if (seen >= ${page_size} && !id(scan_truncated)) {
+                    id(fetch_products).execute();
+                    return;
+                  }
+
+                  id(last_sync_ms) = millis();
+                  if (id(scan_truncated))
+                    ESP_LOGW("bulk", "More than ${max_items} bulk products in Grocy - the rest are not shown");
+                  id(refresh_amounts).execute();
+          on_error:
+            then:
+              - lambda: |-
+                  ESP_LOGE("bulk", "Product page: no answer from Grocy");
+                  id(grocy_ok) = false;
+                  id(busy) = false;
+                  id(empty_msg) = "Can't reach Grocy";
+                  id(render_list).execute();
+
+  # ---------------------------------------------------------------------------
+  # Phase two: HOW MANY are left. One request per item, walking amt_idx up to
+  # and including amt_end - which is the whole list for a refresh and a single
+  # item after an action. One script, one parser, two callers.
+  # ---------------------------------------------------------------------------
+  - id: refresh_amounts
+    mode: restart
+    then:
+      - lambda: |-
+          id(busy) = true;
+          id(amt_idx) = 0;
+          id(amt_end) = id(item_count) - 1;
+      - script.execute: fetch_amount
+
+  - id: refresh_one
+    mode: restart
+    then:
+      - lambda: |-
+          id(amt_idx) = id(act_idx);
+          id(amt_end) = id(act_idx);
+      - script.execute: fetch_amount
+
+  - id: fetch_amount
+    mode: queued
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(amt_idx) >= 0 && id(amt_idx) < id(item_count) &&
+                     id(amt_idx) <= id(amt_end);
+          then:
+            - http_request.get:
+                url: !lambda |-
+                  return std::string("${grocy_url}/stock/products/") +
+                         std::to_string(id(item_id)[id(amt_idx)]);
+                request_headers:
+                  GROCY-API-KEY: !secret grocy_api_key
+                  Accept: application/json
+                capture_response: true
+                max_response_buffer_size: ${detail_buffer}
+                on_response:
+                  then:
+                    - lambda: |-
+                        int i = id(amt_idx);
+                        if (response->status_code == 200) {
+                          float amount = NAN;
+                          std::string unit;
+                          float lo = id(item_min)[i];
+                          if (basil_bulk::parse_stock_detail(body, &amount, &unit, &lo)) {
+                            id(item_amount)[i] = amount;
+                            id(item_unit)[i] = unit;
+                            id(item_min)[i] = lo;
+                            id(grocy_ok) = true;
+                          } else {
+                            ESP_LOGW("bulk", "Stock detail for %s would not parse",
+                                     id(item_name)[i].c_str());
+                          }
+                        } else {
+                          ESP_LOGW("bulk", "Stock detail for %s: HTTP %d",
+                                   id(item_name)[i].c_str(), response->status_code);
+                        }
+
+                        id(amt_idx) = i + 1;
+                        if (id(amt_idx) <= id(amt_end)) {
+                          id(fetch_amount).execute();
+                        } else {
+                          id(busy) = false;
+                          id(last_refresh_ms) = millis();
+                        }
+                        id(render_list).execute();
+                        id(paint_item).execute();
+                on_error:
+                  then:
+                    - lambda: |-
+                        ESP_LOGE("bulk", "Stock detail: no answer from Grocy");
+                        id(grocy_ok) = false;
+                        id(busy) = false;
+                        id(empty_msg) = "Can't reach Grocy";
+                        id(render_list).execute();
+          else:
+            - lambda: |-
+                id(busy) = false;
+                id(last_refresh_ms) = millis();
+                id(render_list).execute();
+                id(paint_item).execute();
+
+  # ---------------------------------------------------------------------------
+  # The three things a tap can ask Grocy to do.
+  # ---------------------------------------------------------------------------
+  # Take act_amount off the shelf. A plain consume, not spoiled: these ran out,
+  # they weren't thrown away.
+  - id: consume_run
+    mode: queued
+    then:
+      - if:
+          condition:
+            lambda: 'return id(act_idx) >= 0 && id(act_idx) < id(item_count);'
+          then:
+            - http_request.post:
+                url: !lambda |-
+                  return std::string("${grocy_url}/stock/products/") +
+                         std::to_string(id(item_id)[id(act_idx)]) + "/consume";
+                request_headers:
+                  GROCY-API-KEY: !secret grocy_api_key
+                  Content-Type: application/json
+                json: |-
+                  root["amount"] = id(act_amount);
+                  root["transaction_type"] = "consume";
+                capture_response: true
+                max_response_buffer_size: ${action_buffer}
+                on_response:
+                  then:
+                    - lambda: |-
+                        int i = id(act_idx);
+                        if (response->status_code == 200) {
+                          id(toast_text) = "Took " + basil_bulk::fmt_amount(id(act_amount)) +
+                                           " " + id(item_name)[i];
+                          id(toast_bad) = false;
+                        } else if (response->status_code == 400) {
+                          // Grocy's own words: "amount exceeds stock", and the
+                          // like. It knows better than we do why it refused.
+                          id(toast_text) = basil_bulk::grocy_error(body, "Grocy refused that");
+                          id(toast_bad) = true;
+                        } else {
+                          id(toast_text) = "Grocy error " + std::to_string(response->status_code);
+                          id(toast_bad) = true;
+                        }
+                        id(toast_show).execute();
+                        // Re-read this one product either way: after a refusal
+                        // the screen should show what Grocy actually holds.
+                        id(refresh_one).execute();
+                on_error:
+                  then:
+                    - lambda: |-
+                        id(grocy_ok) = false;
+                        id(toast_text) = "Can't reach Grocy";
+                        id(toast_bad) = true;
+                        id(toast_show).execute();
+
+  # Set the count to what you just counted. An inventory correction, so Grocy's
+  # stock journal records it as one rather than as a consume that never
+  # happened.
+  - id: inventory_run
+    mode: queued
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(act_idx) >= 0 && id(act_idx) < id(item_count) &&
+                     !id(keypad_buf).empty();
+          then:
+            - lambda: 'id(act_amount) = atof(id(keypad_buf).c_str());'
+            - http_request.post:
+                url: !lambda |-
+                  return std::string("${grocy_url}/stock/products/") +
+                         std::to_string(id(item_id)[id(act_idx)]) + "/inventory";
+                request_headers:
+                  GROCY-API-KEY: !secret grocy_api_key
+                  Content-Type: application/json
+                json: |-
+                  root["new_amount"] = id(act_amount);
+                capture_response: true
+                max_response_buffer_size: ${action_buffer}
+                on_response:
+                  then:
+                    - lambda: |-
+                        int i = id(act_idx);
+                        if (response->status_code == 200) {
+                          id(toast_text) = id(item_name)[i] + ": now " +
+                                           basil_bulk::fmt_amount(id(act_amount));
+                          id(toast_bad) = false;
+                        } else if (response->status_code == 400) {
+                          // Grocy 400s when the new amount equals the old one,
+                          // which is not really a failure - it is a recount
+                          // that agreed with the books.
+                          id(toast_text) = basil_bulk::grocy_error(body, "Count unchanged");
+                          id(toast_bad) = true;
+                        } else {
+                          id(toast_text) = "Grocy error " + std::to_string(response->status_code);
+                          id(toast_bad) = true;
+                        }
+                        id(toast_show).execute();
+                        id(refresh_one).execute();
+                on_error:
+                  then:
+                    - lambda: |-
+                        id(grocy_ok) = false;
+                        id(toast_text) = "Can't reach Grocy";
+                        id(toast_bad) = true;
+                        id(toast_show).execute();
+            - lvgl.page.show: main_page
+            - lambda: 'id(keypad_buf).clear();'
+
+  # Put it on the Grocy shopping list. Grocy bumps the amount if it is already
+  # on the list, so a second tap is not a second line.
+  - id: list_add_run
+    mode: queued
+    then:
+      - if:
+          condition:
+            lambda: 'return id(act_idx) >= 0 && id(act_idx) < id(item_count);'
+          then:
+            - http_request.post:
+                url: ${grocy_url}/stock/shoppinglist/add-product
+                request_headers:
+                  GROCY-API-KEY: !secret grocy_api_key
+                  Content-Type: application/json
+                json: |-
+                  root["product_id"] = id(item_id)[id(act_idx)];
+                  root["list_id"] = ${grocy_list_id};
+                  root["product_amount"] = 1;
+                capture_response: true
+                max_response_buffer_size: ${action_buffer}
+                on_response:
+                  then:
+                    - lambda: |-
+                        if (response->status_code == 200 || response->status_code == 204) {
+                          id(toast_text) = "On the list: " + id(item_name)[id(act_idx)];
+                          id(toast_bad) = false;
+                        } else {
+                          id(toast_text) = basil_bulk::grocy_error(body, "Couldn't add it");
+                          id(toast_bad) = true;
+                        }
+                        id(toast_show).execute();
+                on_error:
+                  then:
+                    - lambda: |-
+                        id(grocy_ok) = false;
+                        id(toast_text) = "Can't reach Grocy";
+                        id(toast_bad) = true;
+                        id(toast_show).execute();
+
+  # ---------------------------------------------------------------------------
+  # Painting.
+  # ---------------------------------------------------------------------------
+  # The one place that decides what the list shows. Everything else changes a
+  # global and then calls this.
+  - id: render_list
+    then:
+      - lambda: |-
+          lv_obj_t* rows[] = {id(row_0), id(row_1), id(row_2), id(row_3), id(row_4), id(row_5), id(row_6)};
+          lv_obj_t* names[] = {id(lbl_name_0), id(lbl_name_1), id(lbl_name_2), id(lbl_name_3), id(lbl_name_4), id(lbl_name_5), id(lbl_name_6)};
+          lv_obj_t* counts[] = {id(lbl_count_0), id(lbl_count_1), id(lbl_count_2), id(lbl_count_3), id(lbl_count_4), id(lbl_count_5), id(lbl_count_6)};
+          lv_obj_t* units[] = {id(lbl_unit_0), id(lbl_unit_1), id(lbl_unit_2), id(lbl_unit_3), id(lbl_unit_4), id(lbl_unit_5), id(lbl_unit_6)};
+          lv_obj_t* dots[] = {id(dot_0), id(dot_1), id(dot_2), id(dot_3), id(dot_4), id(dot_5), id(dot_6)};
+
+          const int per_page = ${list_rows};
+          int total = id(item_count);
+          int pages = (total + per_page - 1) / per_page;
+          if (pages < 1) pages = 1;
+          if (id(page_idx) >= pages) id(page_idx) = pages - 1;
+          if (id(page_idx) < 0) id(page_idx) = 0;
+
+          // lv_obj_set_hidden() rather than add/clear_flag(LV_OBJ_FLAG_HIDDEN):
+          // LVGL 9 deprecated the flag calls in favour of the dedicated
+          // setters, and this build warns about them.
+          auto show = [](lv_obj_t* o, bool visible) { lv_obj_set_hidden(o, !visible); };
+
+          for (int r = 0; r < per_page; r++) {
+            int i = id(page_idx) * per_page + r;
+            if (i >= total) {
+              show(rows[r], false);
+              continue;
+            }
+            show(rows[r], true);
+            lv_label_set_text(names[r], id(item_name)[i].c_str());
+            lv_label_set_text(counts[r], basil_bulk::fmt_amount(id(item_amount)[i]).c_str());
+            lv_label_set_text(units[r], id(item_unit)[i].c_str());
+            // A minimum of 0 means the product has none set in Grocy, so there
+            // is nothing to be under.
+            bool low = id(item_min)[i] > 0 && !std::isnan(id(item_amount)[i]) &&
+                       id(item_amount)[i] <= id(item_min)[i];
+            show(dots[r], low);
+          }
+
+          // The pager only earns its space when there is somewhere to page to.
+          show(id(btn_prev), pages > 1);
+          show(id(btn_next), pages > 1);
+          show(id(lbl_pager), pages > 1);
+          if (pages > 1) {
+            char buf[24];
+            snprintf(buf, sizeof(buf), "%d / %d", id(page_idx) + 1, pages);
+            lv_label_set_text(id(lbl_pager), buf);
+          }
+
+          // The middle of an empty list is the only place this panel has to
+          // explain itself, so it says which of the three empties this is.
+          if (total == 0) {
+            std::string msg = id(empty_msg);
+            if (msg.empty())
+              msg = id(grocy_ok) ? "No bulk items yet - tick the '${grocy_bulk_field}' "
+                                   "field on a product in Grocy"
+                                 : "Reading Grocy...";
+            lv_label_set_text(id(lbl_empty), msg.c_str());
+          }
+          show(id(lbl_empty), total == 0);
+
+          // Truncation is the one state where the list looks complete and
+          // isn't, so it gets the footer line to itself.
+          show(id(lbl_truncated), id(scan_truncated));
+
+  # The item page, repainted from sel_idx. Called on open and after every
+  # amount refresh, so the big number tracks the list behind it.
+  - id: paint_item
+    then:
+      - lambda: |-
+          int i = id(sel_idx);
+          if (i < 0 || i >= id(item_count)) return;
+          lv_label_set_text(id(lbl_item_name), id(item_name)[i].c_str());
+          lv_label_set_text(id(lbl_item_count), basil_bulk::fmt_amount(id(item_amount)[i]).c_str());
+          lv_label_set_text(id(lbl_item_unit), id(item_unit)[i].c_str());
+
+          // The second take button's amount: the product's own Grocy quick
+          // consume amount when that is worth having, and ${default_step}
+          // when it is the Grocy default of 1.
+          float step = id(item_step)[i];
+          if (!(step > 1)) step = ${default_step};
+          std::string label = "Take " + basil_bulk::fmt_amount(step);
+          lv_label_set_text(id(lbl_item_takestep), label.c_str());
+
+          // Re-center the name after its text changed: LVGL aligns an object
+          // once at creation and lv_label_set_text() does not re-run that.
+          lv_obj_update_layout(id(lbl_item_name));
+          lv_obj_align(id(lbl_item_name), LV_ALIGN_TOP_MID, 0, ${banner_h});
+
+  - id: open_item
+    then:
+      - script.execute: paint_item
+      - lvgl.page.show: item_page
+      - script.execute: settings_autoclose
+
+  - id: paint_keypad
+    then:
+      - lambda: |-
+          std::string s = id(keypad_buf).empty() ? std::string("0") : id(keypad_buf);
+          lv_label_set_text(id(lbl_keypad_entry), s.c_str());
+      - script.execute: settings_autoclose
+
+  # The strip under the banner that says what just happened. It overlays the
+  # list rather than displacing it, so no row moves under a thumb that is
+  # already on its way down.
+  - id: toast_show
+    mode: restart
+    then:
+      - lambda: |-
+          lv_label_set_text(id(lbl_toast), id(toast_text).c_str());
+          lv_obj_set_style_bg_color(id(toast_box),
+              lv_color_hex(id(toast_bad) ? ${color_error} : ${color_success}), 0);
+          lv_obj_set_hidden(id(toast_box), false);
+      - delay: 4s
+      - lambda: 'lv_obj_set_hidden(id(toast_box), true);'
+
+  # ---------------------------------------------------------------------------
+  # Housekeeping.
+  # ---------------------------------------------------------------------------
+  - id: screen_sleep
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: 'return id(screen_timeout_idx) < 6;'
+          then:
+            - delay: !lambda |-
+                static const uint32_t secs[] = {15, 30, 60, 120, 300, 600};
+                int i = id(screen_timeout_idx);
+                if (i < 0) i = 0;
+                if (i > 5) i = 5;
+                return secs[i] * 1000;
+            - light.turn_off: backlight
+            # A dark screen ends the session. Whoever walks up next should get
+            # the list, not somebody else's half-typed count.
+            - lambda: 'id(keypad_buf).clear();'
+            - lvgl.page.show: main_page
+
+  # Leave the item, keypad or settings page after 60 s untouched, so none of
+  # them can be left up on the shelf.
+  - id: settings_autoclose
+    mode: restart
+    then:
+      - delay: 60s
+      - lambda: 'id(keypad_buf).clear();'
+      - lvgl.page.show: main_page
+
+  - id: sync_settings_widgets
+    then:
+      - lambda: |-
+          static const char* refresh_names[] = {"30 s", "1 min", "2 min", "5 min", "15 min"};
+          static const char* sleep_names[] = {"15 s", "30 s", "1 min", "2 min",
+                                              "5 min", "10 min", "Never"};
+          int r = id(refresh_idx);
+          if (r < 0) r = 0;
+          if (r > 4) r = 4;
+          int s = id(screen_timeout_idx);
+          if (s < 0) s = 0;
+          if (s > 6) s = 6;
+          lv_label_set_text(id(lbl_refresh_value), refresh_names[r]);
+          lv_label_set_text(id(lbl_sleep_value), sleep_names[s]);
+      - lvgl.slider.update:
+          id: slider_refresh
+          value: !lambda 'return id(refresh_idx);'
+      - lvgl.slider.update:
+          id: slider_sleep
+          value: !lambda 'return id(screen_timeout_idx);'
+
+# --- The clock ----------------------------------------------------------------
+# Checked often, acted on rarely: the amount refresh is due on its own interval
+# and the product sync every ${resync_hours} h. Neither runs while something is
+# already in flight, so a slow Grocy slows the panel down instead of piling
+# requests up behind itself.
+interval:
+  - interval: 15s
+    then:
+      - lambda: |-
+          if (id(busy)) return;
+          static const uint32_t refresh_secs[] = {30, 60, 120, 300, 900};
+          int r = id(refresh_idx);
+          if (r < 0) r = 0;
+          if (r > 4) r = 4;
+          uint32_t now = millis();
+
+          if (now - id(last_sync_ms) >= (uint32_t) ${resync_hours} * 3600UL * 1000UL) {
+            id(full_sync).execute();
+            return;
+          }
+          if (id(item_count) > 0 && now - id(last_refresh_ms) >= refresh_secs[r] * 1000UL) {
+            id(refresh_amounts).execute();
+          }
+
+# --- LVGL UI ------------------------------------------------------------------
+# Every screen. Each number is a ${substitution} the device profile fills in;
+# the structure, the ids and the handlers are the same whatever panel it is
+# built for. The ids are the contract with script: above - rename one here and
+# the scripts stop finding it.
+#
+# Four pages: the list, one item, the keypad that sets an item's count, and
+# settings. There is no offline page - an unreachable Grocy is a message in the
+# middle of an empty list and a red dot in the banner, because the rest of the
+# screen is still true until it comes back.
+lvgl:
+  pages:
+    - id: main_page
+      bg_color: 0x000000
+      bg_opa: COVER
+      widgets:
+        - obj:
+            id: bg_panel
+            align: CENTER
+            width: 100%
+            height: 100%
+            radius: 0
+            bg_color: ${color_bg}
+            bg_opa: COVER
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            widgets:
+              # --- Header banner ---
+              - obj:
+                  id: header_bar
+                  align: TOP_MID
+                  width: 100%
+                  height: ${banner_h}
+                  radius: 0
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - label:
+                        id: lbl_brand
+                        text: "Basil"
+                        x: ${brand_x}
+                        align: LEFT_MID
+                        text_color: ${color_text}
+                        text_font: ${font_brand}
+                    - image:
+                        id: img_leaf
+                        src: basil_leaf
+                        x: ${leaf_x}
+                        align: LEFT_MID
+                    - label:
+                        id: lbl_page
+                        text: "Bulk"
+                        x: ${page_title_x}
+                        align: RIGHT_MID
+                        text_color: ${color_text_dim}
+                        text_font: ${font_page}
+
+              # --- The list ---
+              # Anchored directly under the banner and sized to its rows. Seven
+              # rows plus the gaps clears the footer on this panel; a profile
+              # with a different ${list_rows} has to check that again.
+              - obj:
+                  id: list_box
+                  align: TOP_MID
+                  y: ${banner_h}
+                  width: 100%
+                  height: SIZE_CONTENT
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: ${row_gap}
+                  scrollable: false
+                  layout:
+                    type: flex
+                    flex_flow: column
+                    flex_align_main: start
+                    flex_align_cross: center
+                    flex_align_track: center
+                    pad_row: ${row_gap}
+                  widgets:
+                    # --- Row 0 ---
+                    - button:
+                        id: row_0
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 0;'
+                            - script.execute: open_item
+                        widgets:
+                          # Low-stock dot. Hidden unless the product has a Grocy
+                          # minimum and is at or under it.
+                          - obj:
+                              id: dot_0
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_0
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              # One line tall: DOT truncates when the text runs out
+                              # of HEIGHT, so a label free to grow downwards wraps
+                              # onto a second line instead of ever dotting.
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          # Fixed width with the text right-aligned INSIDE it, rather
+                          # than a label that shrinks to its text: LVGL positions an
+                          # object once at creation and lv_label_set_text() does not
+                          # re-run that, so a self-sized count would walk sideways
+                          # every time it went from 3 digits to 2.
+                          - label:
+                              id: lbl_count_0
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_0
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          # Take one. A child button inside the row button: LVGL
+                          # gives the click to the innermost clickable widget, so
+                          # this takes one and the rest of the row opens the item.
+                          - button:
+                              id: btn_take_0
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = id(page_idx) * 7 + 0;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    # --- Row 1 ---
+                    - button:
+                        id: row_1
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 1;'
+                            - script.execute: open_item
+                        widgets:
+                          # Low-stock dot. Hidden unless the product has a Grocy
+                          # minimum and is at or under it.
+                          - obj:
+                              id: dot_1
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_1
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              # One line tall: DOT truncates when the text runs out
+                              # of HEIGHT, so a label free to grow downwards wraps
+                              # onto a second line instead of ever dotting.
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          # Fixed width with the text right-aligned INSIDE it, rather
+                          # than a label that shrinks to its text: LVGL positions an
+                          # object once at creation and lv_label_set_text() does not
+                          # re-run that, so a self-sized count would walk sideways
+                          # every time it went from 3 digits to 2.
+                          - label:
+                              id: lbl_count_1
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_1
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          # Take one. A child button inside the row button: LVGL
+                          # gives the click to the innermost clickable widget, so
+                          # this takes one and the rest of the row opens the item.
+                          - button:
+                              id: btn_take_1
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = id(page_idx) * 7 + 1;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    # --- Row 2 ---
+                    - button:
+                        id: row_2
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 2;'
+                            - script.execute: open_item
+                        widgets:
+                          # Low-stock dot. Hidden unless the product has a Grocy
+                          # minimum and is at or under it.
+                          - obj:
+                              id: dot_2
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_2
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              # One line tall: DOT truncates when the text runs out
+                              # of HEIGHT, so a label free to grow downwards wraps
+                              # onto a second line instead of ever dotting.
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          # Fixed width with the text right-aligned INSIDE it, rather
+                          # than a label that shrinks to its text: LVGL positions an
+                          # object once at creation and lv_label_set_text() does not
+                          # re-run that, so a self-sized count would walk sideways
+                          # every time it went from 3 digits to 2.
+                          - label:
+                              id: lbl_count_2
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_2
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          # Take one. A child button inside the row button: LVGL
+                          # gives the click to the innermost clickable widget, so
+                          # this takes one and the rest of the row opens the item.
+                          - button:
+                              id: btn_take_2
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = id(page_idx) * 7 + 2;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    # --- Row 3 ---
+                    - button:
+                        id: row_3
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 3;'
+                            - script.execute: open_item
+                        widgets:
+                          # Low-stock dot. Hidden unless the product has a Grocy
+                          # minimum and is at or under it.
+                          - obj:
+                              id: dot_3
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_3
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              # One line tall: DOT truncates when the text runs out
+                              # of HEIGHT, so a label free to grow downwards wraps
+                              # onto a second line instead of ever dotting.
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          # Fixed width with the text right-aligned INSIDE it, rather
+                          # than a label that shrinks to its text: LVGL positions an
+                          # object once at creation and lv_label_set_text() does not
+                          # re-run that, so a self-sized count would walk sideways
+                          # every time it went from 3 digits to 2.
+                          - label:
+                              id: lbl_count_3
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_3
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          # Take one. A child button inside the row button: LVGL
+                          # gives the click to the innermost clickable widget, so
+                          # this takes one and the rest of the row opens the item.
+                          - button:
+                              id: btn_take_3
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = id(page_idx) * 7 + 3;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    # --- Row 4 ---
+                    - button:
+                        id: row_4
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 4;'
+                            - script.execute: open_item
+                        widgets:
+                          # Low-stock dot. Hidden unless the product has a Grocy
+                          # minimum and is at or under it.
+                          - obj:
+                              id: dot_4
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_4
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              # One line tall: DOT truncates when the text runs out
+                              # of HEIGHT, so a label free to grow downwards wraps
+                              # onto a second line instead of ever dotting.
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          # Fixed width with the text right-aligned INSIDE it, rather
+                          # than a label that shrinks to its text: LVGL positions an
+                          # object once at creation and lv_label_set_text() does not
+                          # re-run that, so a self-sized count would walk sideways
+                          # every time it went from 3 digits to 2.
+                          - label:
+                              id: lbl_count_4
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_4
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          # Take one. A child button inside the row button: LVGL
+                          # gives the click to the innermost clickable widget, so
+                          # this takes one and the rest of the row opens the item.
+                          - button:
+                              id: btn_take_4
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = id(page_idx) * 7 + 4;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    # --- Row 5 ---
+                    - button:
+                        id: row_5
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 5;'
+                            - script.execute: open_item
+                        widgets:
+                          # Low-stock dot. Hidden unless the product has a Grocy
+                          # minimum and is at or under it.
+                          - obj:
+                              id: dot_5
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_5
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              # One line tall: DOT truncates when the text runs out
+                              # of HEIGHT, so a label free to grow downwards wraps
+                              # onto a second line instead of ever dotting.
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          # Fixed width with the text right-aligned INSIDE it, rather
+                          # than a label that shrinks to its text: LVGL positions an
+                          # object once at creation and lv_label_set_text() does not
+                          # re-run that, so a self-sized count would walk sideways
+                          # every time it went from 3 digits to 2.
+                          - label:
+                              id: lbl_count_5
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_5
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          # Take one. A child button inside the row button: LVGL
+                          # gives the click to the innermost clickable widget, so
+                          # this takes one and the rest of the row opens the item.
+                          - button:
+                              id: btn_take_5
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = id(page_idx) * 7 + 5;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    # --- Row 6 ---
+                    - button:
+                        id: row_6
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 6;'
+                            - script.execute: open_item
+                        widgets:
+                          # Low-stock dot. Hidden unless the product has a Grocy
+                          # minimum and is at or under it.
+                          - obj:
+                              id: dot_6
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_6
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              # One line tall: DOT truncates when the text runs out
+                              # of HEIGHT, so a label free to grow downwards wraps
+                              # onto a second line instead of ever dotting.
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          # Fixed width with the text right-aligned INSIDE it, rather
+                          # than a label that shrinks to its text: LVGL positions an
+                          # object once at creation and lv_label_set_text() does not
+                          # re-run that, so a self-sized count would walk sideways
+                          # every time it went from 3 digits to 2.
+                          - label:
+                              id: lbl_count_6
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_6
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          # Take one. A child button inside the row button: LVGL
+                          # gives the click to the innermost clickable widget, so
+                          # this takes one and the rest of the row opens the item.
+                          - button:
+                              id: btn_take_6
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = id(page_idx) * 7 + 6;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+
+              # Shown instead of the rows when there are none: loading, the
+              # Grocy error, or the nudge about the userfield.
+              - label:
+                  id: lbl_empty
+                  text: "Reading Grocy..."
+                  align: CENTER
+                  width: 80%
+                  text_align: CENTER
+                  long_mode: WRAP
+                  text_color: ${color_text_dim}
+                  text_font: ${font_label}
+
+              # --- Toast ---
+              - obj:
+                  id: toast_box
+                  hidden: true
+                  align: TOP_MID
+                  y: ${banner_h}
+                  width: ${toast_w}
+                  height: ${toast_h}
+                  radius: ${row_r}
+                  bg_color: ${color_success}
+                  bg_opa: COVER
+                  border_width: 0
+                  pad_all: 12
+                  scrollable: false
+                  widgets:
+                    - label:
+                        id: lbl_toast
+                        text: ""
+                        align: CENTER
+                        width: 100%
+                        height: 60
+                        text_align: CENTER
+                        long_mode: DOT
+                        # The pale green and red are the app's, and the app
+                        # always pairs them with DeepPurple content.
+                        text_color: ${color_ink_dark}
+                        text_font: ${font_label}
+
+              # --- Footer: pager on the left, controls on the right ---
+              - label:
+                  id: lbl_truncated
+                  hidden: true
+                  text: "More than ${max_items} bulk items - only the first ${max_items} are shown"
+                  align: BOTTOM_MID
+                  y: -${footer_h}
+                  width: 90%
+                  text_align: CENTER
+                  long_mode: WRAP
+                  text_color: ${color_low}
+                  text_font: ${font_footer}
+
+              - button:
+                  id: btn_prev
+                  hidden: true
+                  align: BOTTOM_LEFT
+                  x: ${pager_x}
+                  y: -20
+                  width: ${pager_btn}
+                  height: ${pager_btn}
+                  radius: ${pager_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lambda: 'id(page_idx)--;'
+                      - script.execute: render_list
+                  widgets:
+                    - label:
+                        text: "\U0000e5cb"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: font_icons
+              - label:
+                  id: lbl_pager
+                  hidden: true
+                  text: "1 / 1"
+                  align: BOTTOM_LEFT
+                  x: 160
+                  y: -44
+                  width: 160
+                  text_align: CENTER
+                  text_color: ${color_text_dim}
+                  text_font: ${font_footer}
+              - button:
+                  id: btn_next
+                  hidden: true
+                  align: BOTTOM_LEFT
+                  x: 336
+                  y: -20
+                  width: ${pager_btn}
+                  height: ${pager_btn}
+                  radius: ${pager_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lambda: 'id(page_idx)++;'
+                      - script.execute: render_list
+                  widgets:
+                    - label:
+                        text: "\U0000e5cc"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: font_icons
+
+              - button:
+                  id: btn_refresh
+                  align: BOTTOM_RIGHT
+                  x: ${icon_x2}
+                  y: -20
+                  width: ${tap_target}
+                  height: ${tap_target}
+                  radius: ${tap_target_r}
+                  bg_opa: TRANSP
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - script.execute: refresh_amounts
+                  widgets:
+                    - label:
+                        id: lbl_refresh_icon
+                        text: "\U0000e5d5"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: font_icons
+              - button:
+                  id: btn_settings
+                  align: BOTTOM_RIGHT
+                  x: ${icon_x1}
+                  y: -20
+                  width: ${tap_target}
+                  height: ${tap_target}
+                  radius: ${tap_target_r}
+                  bg_opa: TRANSP
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - script.execute: sync_settings_widgets
+                      - lvgl.page.show: settings_page
+                      - script.execute: settings_autoclose
+                  widgets:
+                    - label:
+                        text: "\U0000e8b8"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: font_icons
+
+    # -------------------------------------------------------------------------
+    # One item, blown up. Four targets in a 2x2 grid rather than a row: four
+    # across 800 px would each be a thumbnail at best.
+    # -------------------------------------------------------------------------
+    - id: item_page
+      bg_color: ${color_bg}
+      bg_opa: COVER
+      widgets:
+        - obj:
+            align: TOP_MID
+            width: 100%
+            height: ${banner_h}
+            radius: 0
+            bg_color: ${color_bg_dark}
+            bg_opa: COVER
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - button:
+                  align: LEFT_MID
+                  x: 20
+                  width: ${tap_target}
+                  height: ${tap_target}
+                  radius: ${tap_target_r}
+                  bg_opa: TRANSP
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lvgl.page.show: main_page
+                  widgets:
+                    - label:
+                        text: "\U0000e5c4"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: font_icons
+              - label:
+                  text: "Item"
+                  x: ${page_title_x}
+                  align: RIGHT_MID
+                  text_color: ${color_text_dim}
+                  text_font: ${font_page}
+
+        - label:
+            id: lbl_item_name
+            text: ""
+            align: TOP_MID
+            y: ${banner_h}
+            width: 90%
+            height: 80
+            text_align: CENTER
+            long_mode: DOT
+            text_color: ${color_text}
+            text_font: ${font_title}
+
+        - label:
+            id: lbl_item_count
+            text: "-"
+            align: CENTER
+            y: ${item_count_dy}
+            width: 100%
+            text_align: CENTER
+            text_color: ${color_text}
+            text_font: ${font_count_big}
+        - label:
+            id: lbl_item_unit
+            text: ""
+            align: CENTER
+            y: 20
+            width: 100%
+            text_align: CENTER
+            text_color: ${color_text_dim}
+            text_font: ${font_label}
+
+        - obj:
+            align: CENTER
+            y: ${item_grid_dy}
+            width: SIZE_CONTENT
+            height: SIZE_CONTENT
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            layout:
+              type: flex
+              flex_flow: ROW_WRAP
+              flex_align_main: center
+              flex_align_cross: center
+              flex_align_track: center
+              pad_row: ${item_btn_gap}
+              pad_column: ${item_btn_gap}
+            widgets:
+              - button:
+                  id: btn_item_take1
+                  width: ${item_btn_w}
+                  height: ${item_btn_h}
+                  radius: ${item_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lambda: |-
+                          id(act_idx) = id(sel_idx);
+                          id(act_amount) = 1;
+                      - script.execute: consume_run
+                      - script.execute: settings_autoclose
+                  widgets:
+                    - label:
+                        text: "Take 1"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_done}
+              - button:
+                  id: btn_item_takestep
+                  width: ${item_btn_w}
+                  height: ${item_btn_h}
+                  radius: ${item_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lambda: |-
+                          id(act_idx) = id(sel_idx);
+                          float step = id(item_step)[id(sel_idx)];
+                          if (!(step > 1)) step = ${default_step};
+                          id(act_amount) = step;
+                      - script.execute: consume_run
+                      - script.execute: settings_autoclose
+                  widgets:
+                    - label:
+                        id: lbl_item_takestep
+                        text: "Take 5"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_done}
+              - button:
+                  id: btn_item_count
+                  width: ${item_btn_w}
+                  height: ${item_btn_h}
+                  radius: ${item_btn_r}
+                  bg_color: ${color_text}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lambda: |-
+                          id(act_idx) = id(sel_idx);
+                          id(keypad_buf).clear();
+                      - script.execute: paint_keypad
+                      - lvgl.page.show: keypad_page
+                      - script.execute: settings_autoclose
+                  widgets:
+                    - label:
+                        text: "Set count"
+                        align: CENTER
+                        text_color: ${color_ink_dark}
+                        text_font: ${font_done}
+              - button:
+                  id: btn_item_list
+                  width: ${item_btn_w}
+                  height: ${item_btn_h}
+                  radius: ${item_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lambda: 'id(act_idx) = id(sel_idx);'
+                      - script.execute: list_add_run
+                      - script.execute: settings_autoclose
+                  widgets:
+                    - label:
+                        text: "\U0000e854"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: font_icons
+
+    # -------------------------------------------------------------------------
+    # The keypad. "I counted 31 left" - an inventory correction, not a consume.
+    # -------------------------------------------------------------------------
+    - id: keypad_page
+      bg_color: ${color_bg}
+      bg_opa: COVER
+      widgets:
+        - obj:
+            align: TOP_MID
+            width: 100%
+            height: ${banner_h}
+            radius: 0
+            bg_color: ${color_bg_dark}
+            bg_opa: COVER
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - button:
+                  align: LEFT_MID
+                  x: 20
+                  width: ${tap_target}
+                  height: ${tap_target}
+                  radius: ${tap_target_r}
+                  bg_opa: TRANSP
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lambda: 'id(keypad_buf).clear();'
+                      - lvgl.page.show: item_page
+                  widgets:
+                    - label:
+                        text: "\U0000e5c4"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: font_icons
+              - label:
+                  text: "Set count"
+                  x: ${page_title_x}
+                  align: RIGHT_MID
+                  text_color: ${color_text_dim}
+                  text_font: ${font_page}
+
+        - label:
+            id: lbl_keypad_entry
+            text: "0"
+            align: TOP_MID
+            y: ${keypad_entry_h}
+            width: 90%
+            height: 110
+            text_align: CENTER
+            text_color: ${color_text}
+            text_font: ${font_count_big}
+
+        - obj:
+            align: CENTER
+            y: ${keypad_dy}
+            width: SIZE_CONTENT
+            height: SIZE_CONTENT
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            layout:
+              type: flex
+              flex_flow: ROW_WRAP
+              flex_align_main: center
+              flex_align_cross: center
+              flex_align_track: center
+              pad_row: ${keypad_gap}
+              pad_column: ${keypad_gap}
+            widgets:
+              - button:
+                  id: key_1
+                  width: ${keypad_btn}
+                  height: ${keypad_btn_h}
+                  radius: ${keypad_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                          then:
+                            - lambda: |-
+                                // Six digits is more than any cupboard holds,
+                                // and it keeps the entry inside its label.
+                                if (id(keypad_buf).size() < 6)
+                                  id(keypad_buf) += "1";
+                            - script.execute: paint_keypad
+                  widgets:
+                    - label:
+                        text: "1"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_key}
+              - button:
+                  id: key_2
+                  width: ${keypad_btn}
+                  height: ${keypad_btn_h}
+                  radius: ${keypad_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                          then:
+                            - lambda: |-
+                                // Six digits is more than any cupboard holds,
+                                // and it keeps the entry inside its label.
+                                if (id(keypad_buf).size() < 6)
+                                  id(keypad_buf) += "2";
+                            - script.execute: paint_keypad
+                  widgets:
+                    - label:
+                        text: "2"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_key}
+              - button:
+                  id: key_3
+                  width: ${keypad_btn}
+                  height: ${keypad_btn_h}
+                  radius: ${keypad_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                          then:
+                            - lambda: |-
+                                // Six digits is more than any cupboard holds,
+                                // and it keeps the entry inside its label.
+                                if (id(keypad_buf).size() < 6)
+                                  id(keypad_buf) += "3";
+                            - script.execute: paint_keypad
+                  widgets:
+                    - label:
+                        text: "3"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_key}
+              - button:
+                  id: key_4
+                  width: ${keypad_btn}
+                  height: ${keypad_btn_h}
+                  radius: ${keypad_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                          then:
+                            - lambda: |-
+                                // Six digits is more than any cupboard holds,
+                                // and it keeps the entry inside its label.
+                                if (id(keypad_buf).size() < 6)
+                                  id(keypad_buf) += "4";
+                            - script.execute: paint_keypad
+                  widgets:
+                    - label:
+                        text: "4"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_key}
+              - button:
+                  id: key_5
+                  width: ${keypad_btn}
+                  height: ${keypad_btn_h}
+                  radius: ${keypad_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                          then:
+                            - lambda: |-
+                                // Six digits is more than any cupboard holds,
+                                // and it keeps the entry inside its label.
+                                if (id(keypad_buf).size() < 6)
+                                  id(keypad_buf) += "5";
+                            - script.execute: paint_keypad
+                  widgets:
+                    - label:
+                        text: "5"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_key}
+              - button:
+                  id: key_6
+                  width: ${keypad_btn}
+                  height: ${keypad_btn_h}
+                  radius: ${keypad_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                          then:
+                            - lambda: |-
+                                // Six digits is more than any cupboard holds,
+                                // and it keeps the entry inside its label.
+                                if (id(keypad_buf).size() < 6)
+                                  id(keypad_buf) += "6";
+                            - script.execute: paint_keypad
+                  widgets:
+                    - label:
+                        text: "6"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_key}
+              - button:
+                  id: key_7
+                  width: ${keypad_btn}
+                  height: ${keypad_btn_h}
+                  radius: ${keypad_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                          then:
+                            - lambda: |-
+                                // Six digits is more than any cupboard holds,
+                                // and it keeps the entry inside its label.
+                                if (id(keypad_buf).size() < 6)
+                                  id(keypad_buf) += "7";
+                            - script.execute: paint_keypad
+                  widgets:
+                    - label:
+                        text: "7"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_key}
+              - button:
+                  id: key_8
+                  width: ${keypad_btn}
+                  height: ${keypad_btn_h}
+                  radius: ${keypad_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                          then:
+                            - lambda: |-
+                                // Six digits is more than any cupboard holds,
+                                // and it keeps the entry inside its label.
+                                if (id(keypad_buf).size() < 6)
+                                  id(keypad_buf) += "8";
+                            - script.execute: paint_keypad
+                  widgets:
+                    - label:
+                        text: "8"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_key}
+              - button:
+                  id: key_9
+                  width: ${keypad_btn}
+                  height: ${keypad_btn_h}
+                  radius: ${keypad_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                          then:
+                            - lambda: |-
+                                // Six digits is more than any cupboard holds,
+                                // and it keeps the entry inside its label.
+                                if (id(keypad_buf).size() < 6)
+                                  id(keypad_buf) += "9";
+                            - script.execute: paint_keypad
+                  widgets:
+                    - label:
+                        text: "9"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_key}
+              - button:
+                  id: key_back
+                  width: ${keypad_btn}
+                  height: ${keypad_btn_h}
+                  radius: ${keypad_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                          then:
+                            - lambda: |-
+                                if (!id(keypad_buf).empty())
+                                  id(keypad_buf).erase(id(keypad_buf).size() - 1);
+                            - script.execute: paint_keypad
+                  widgets:
+                    - label:
+                        text: "\U0000e14a"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: font_icons
+              - button:
+                  id: key_0
+                  width: ${keypad_btn}
+                  height: ${keypad_btn_h}
+                  radius: ${keypad_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                          then:
+                            - lambda: |-
+                                // Six digits is more than any cupboard holds,
+                                // and it keeps the entry inside its label.
+                                if (id(keypad_buf).size() < 6)
+                                  id(keypad_buf) += "0";
+                            - script.execute: paint_keypad
+                  widgets:
+                    - label:
+                        text: "0"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_key}
+              - button:
+                  id: key_ok
+                  width: ${keypad_btn}
+                  height: ${keypad_btn_h}
+                  radius: ${keypad_btn_r}
+                  bg_color: ${color_success}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                          then:
+                            - script.execute: inventory_run
+                  widgets:
+                    - label:
+                        text: "Set"
+                        align: CENTER
+                        text_color: ${color_ink_dark}
+                        text_font: ${font_done}
+
+    # -------------------------------------------------------------------------
+    # Settings.
+    # -------------------------------------------------------------------------
+    - id: settings_page
+      bg_color: ${color_bg}
+      bg_opa: COVER
+      widgets:
+        - obj:
+            align: TOP_MID
+            width: 100%
+            height: ${banner_h}
+            radius: 0
+            bg_color: ${color_bg_dark}
+            bg_opa: COVER
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label:
+                  text: "Basil"
+                  x: ${brand_x}
+                  align: LEFT_MID
+                  text_color: ${color_text}
+                  text_font: ${font_brand}
+              - label:
+                  text: "Settings"
+                  x: ${page_title_x}
+                  align: RIGHT_MID
+                  text_color: ${color_text_dim}
+                  text_font: ${font_page}
+
+        - obj:
+            align: CENTER
+            width: ${settings_col_w}
+            height: SIZE_CONTENT
+            bg_opa: TRANSP
+            border_width: 0
+            pad_left: 0
+            pad_right: 0
+            pad_top: ${knob_pad}
+            pad_bottom: ${knob_pad}
+            scrollable: false
+            layout:
+              type: flex
+              flex_flow: column
+              flex_align_main: center
+              flex_align_cross: center
+              pad_row: ${settings_pad_row}
+            widgets:
+              - label:
+                  text: "How often to re-read the counts"
+                  text_color: ${color_text_dim}
+                  text_font: ${font_label}
+              - label:
+                  id: lbl_refresh_value
+                  text: "1 min"
+                  text_color: ${color_text}
+                  text_font: ${font_value}
+              - slider:
+                  id: slider_refresh
+                  width: 100%
+                  height: ${slider_h}
+                  min_value: 0
+                  max_value: 4
+                  value: 1
+                  indicator:
+                    bg_color: ${color_success}
+                  knob:
+                    bg_color: ${color_text}
+                    pad_all: ${knob_pad}
+                  on_value:
+                    then:
+                      - lambda: 'id(refresh_idx) = (int) x;'
+                      - script.execute: sync_settings_widgets
+                      - script.execute: settings_autoclose
+
+              - obj:
+                  width: 10
+                  height: ${settings_spacer_h}
+                  bg_opa: TRANSP
+                  border_width: 0
+
+              - label:
+                  text: "Screen backlight timeout"
+                  text_color: ${color_text_dim}
+                  text_font: ${font_label}
+              - label:
+                  id: lbl_sleep_value
+                  text: "1 min"
+                  text_color: ${color_text}
+                  text_font: ${font_value}
+              - slider:
+                  id: slider_sleep
+                  width: 100%
+                  height: ${slider_h}
+                  min_value: 0
+                  max_value: 6
+                  value: 2
+                  indicator:
+                    bg_color: ${color_success}
+                  knob:
+                    bg_color: ${color_text}
+                    pad_all: ${knob_pad}
+                  on_value:
+                    then:
+                      - lambda: 'id(screen_timeout_idx) = (int) x;'
+                      - script.execute: sync_settings_widgets
+                      - script.execute: settings_autoclose
+                  on_release:
+                    then:
+                      - script.execute: screen_sleep
+
+              - obj:
+                  width: 10
+                  height: ${settings_spacer_h}
+                  bg_opa: TRANSP
+                  border_width: 0
+
+              # Re-read WHICH products are bulk. The amount refresh runs on its
+              # own; this is the one for "I just ticked the box in Grocy".
+              - button:
+                  id: btn_resync
+                  width: ${done_w}
+                  height: ${item_btn_h}
+                  radius: ${item_btn_r}
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lvgl.page.show: main_page
+                      - script.execute: full_sync
+                  widgets:
+                    - label:
+                        text: "Resync products"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: ${font_label}
+
+        - button:
+            id: btn_settings_done
+            align: BOTTOM_MID
+            y: ${done_y}
+            width: ${done_w}
+            height: ${item_btn_h}
+            radius: ${item_btn_r}
+            bg_color: ${color_text}
+            bg_opa: COVER
+            border_width: 0
+            shadow_width: 0
+            on_click:
+              then:
+                - lvgl.page.show: main_page
+            widgets:
+              - label:
+                  text: "Done"
+                  align: CENTER
+                  text_color: ${color_ink_dark}
+                  text_font: ${font_done}

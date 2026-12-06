@@ -1,0 +1,220 @@
+# Basil Bulk
+
+A touch panel for the household things that come in a case and get used one at
+a time. You buy 48 AA batteries at Costco, you scan the case once, and from
+then on **this screen is where "how many are left?" is answered and
+corrected** — on a **reTerminal D1001** (ESP32-P4, 800x1280, 10")
+running [ESPHome](https://esphome.io/), talking straight to
+[Grocy](https://grocy.info/).
+
+It is a companion to [Basil Capture](https://github.com/sabourinj/Basil-Capture),
+which is the other half of the same problem: Capture is for things with a
+barcode, scanned as they are consumed. Bulk is for everything whose barcode
+was on the *box* — the batteries, the dishwasher tabs, the dog poop bags, the
+paper towels. Nobody prints a barcode on battery number 31.
+
+```
+[reTerminal D1001]  ---- HTTPS/HTTP ---->  [Grocy]
+   ESP32-P4, 10"                             REST API
+   reads the list, draws it,
+   consumes and corrects stock
+```
+
+**No Pi, no MQTT, no broker, no Home Assistant in the path.** The panel is the
+Grocy client. If Grocy is up, this works; if it isn't, this says so. That is
+the whole architecture — which also means there is exactly one copy of every
+number, in Grocy, and a count corrected on the panel is instantly the count in
+the Grocy web UI, in Basil Capture, and in the Basil phone app.
+
+## How it knows what to show
+
+A product appears on the panel when its **`bulk` checkbox userfield is ticked**
+in Grocy. That is the entire flag:
+
+```bash
+python3 tools/setup_userfield.py      # creates the field, once
+```
+
+Then tick it per product: *Grocy → Manage master data → Products → the
+product*. Tap **Resync products** on the panel's settings page and it shows up.
+
+## Where the "48" comes from
+
+Nowhere in this repo. **Grocy already knows a case holds 48**, by one of the
+two mechanisms it has for exactly this:
+
+- the case's barcode carries an amount of 48 (*Products → Barcodes → Amount*), or
+- the product has a purchase→stock quantity unit conversion, 1 case = 48 pieces.
+
+Either way, Grocy's stock for that product is already counted in single
+batteries, and a scan of the case in Basil Capture adds 48 of them. Basil Bulk
+only ever reads that number and subtracts from it. **Nothing about a pack size
+is stored on this device**, which is why there is never a second number to
+reconcile.
+
+If you set a product up as "1 case in stock" instead, this panel will faithfully
+show you `1` and let you take one case off the shelf. That is a Grocy setup
+problem, and `tools/bulk_preview.py` will show it to you before you go and
+stand in front of the screen.
+
+## The screens
+
+**The list.** Seven items a page, biggest thing on the row being the count.
+A `−` button on each row takes one off the shelf — the common case, one tap,
+no navigation. An amber dot appears when a count is at or under the product's
+Grocy minimum. The footer pages through, refreshes, and opens settings.
+
+**An item.** Tap anywhere else on a row. The name and count blown up, and four
+things you can do:
+
+| Button | What it does in Grocy |
+|--------|-----------------------|
+| Take 1 | `POST /stock/products/{id}/consume`, amount 1 |
+| Take N | the same, amount = that product's step (see below) |
+| Set count | `POST /stock/products/{id}/inventory` — an inventory correction |
+| 🛒 | `POST /stock/shoppinglist/add-product` |
+
+**Set count** is the one that matters for bulk. Consuming is "one came off the
+shelf"; setting the count is "I just counted, there are 31", and Grocy records
+it as the inventory correction it is rather than as a consume that never
+happened. The keypad is the whole lower screen.
+
+*Take N*: Grocy's own per-product **quick consume amount** when that is more
+than 1, and `default_step` (5) when it is the Grocy default of 1 — so a
+48-pack gets a sensible "take a handful" button without anything being
+configured per product.
+
+**Settings.** How often to re-read the counts, the backlight timeout, and
+**Resync products** for when you have just ticked the userfield on something.
+
+## Repo layout
+
+```
+hmi/                        the firmware - one config, one board (so far)
+  basil-bulk.yaml           everything it does: the Grocy client, every screen
+  basil_bulk.h              the parsing and formatting the lambdas lean on
+  hardware-reterminal.yaml  reTerminal D1001: its board and its sizes
+  basil-bulk-reterminal.yaml  dashboard stub (picks reterminal)
+  secrets.example.yaml      wifi + grocy url + api key template
+  basil_logo.png            the sprig in every banner
+tools/                      laptop-side helpers; the panel needs none of them
+  setup_userfield.py        creates the `bulk` userfield in Grocy
+  bulk_preview.py           prints what the panel would show, and why
+  basil_bulk_rules.py       the panel's rules, in Python, so they can be tested
+  grocy.py                  a very small Grocy client for the two above
+  tests/                    30 tests over the rules and the paged scan
+```
+
+The split between `basil-bulk.yaml` and `hardware-reterminal.yaml` is the same
+one Basil Capture uses: the first owns every **decision**, the second owns
+every **fact about the board** and every number the layout is drawn at. Adding
+a second panel means writing a second hardware profile and nothing else — with
+one caveat, `list_rows`, below.
+
+## Flashing it
+
+```bash
+cd hmi
+cp secrets.example.yaml secrets.yaml      # wifi, grocy url, grocy api key
+esphome -s device reterminal run basil-bulk.yaml
+```
+
+First flash over USB-C; afterwards OTA. From the ESPHome dashboard, which
+cannot pass `-s`, open `basil-bulk-reterminal.yaml` instead.
+
+Needs ESPHome **2026.10+** — ESP32-P4, `esp32_hosted`, the `mipi_dsi`
+`SEEED-RETERMINAL-D1001` preset and the `gsl3670` touch driver. Two values in
+the hardware profile are marked `UNVERIFIED` (they come from community configs,
+not from the vendor): `engineering_sample`, and the two LCD power-enable pins
+on the IO expander. If the build fails or the screen stays dark, those are the
+suspects, and they are commented as such.
+
+Get a Grocy API key from *Grocy → Settings → Manage API keys*. It can consume
+and correct stock, so treat it like a key to the pantry — and note that the
+panel sends it to whatever `grocy_url` says, so point that at your own server.
+
+## Checking the setup before you flash
+
+```bash
+python3 tools/bulk_preview.py
+```
+
+It walks Grocy exactly the way the panel does — the same paged scan, the same
+userfield test, the same per-product stock lookup — and prints the list it ends
+up with, plus the largest response it had to read. It only ever reads; nothing
+in `tools/` consumes or corrects stock.
+
+```
+Grocy: http://grocy.local/api
+Flag:  products.bulk
+
+ITEM                 LEFT  UNIT
+-----------------------------------
+AA battery             31  Pieces  <- low
+Dishwasher tabs        44  Pieces
+Paper towels            6  Rolls
+
+3 item(s), 1 page(s) of 7 on the panel.
+
+Largest response read: 18,402 bytes (the panel's product_buffer is 65,536).
+```
+
+## How it reads Grocy, and why it is in two phases
+
+Grocy has no "list me the products with this userfield ticked" endpoint.
+Userfields are attached to each row *after* any query filter runs — this is
+visible in Grocy's own `GenericEntityApiController::GetObjects` — so the
+filtering has to happen on this end. That gives two phases:
+
+1. **Product sync** (boot, Resync, every 6 h): page through `/objects/products`
+   20 at a time, keeping the ticked ones. Paged rather than fetched whole
+   because the full product list of a well-used Grocy is a few hundred KB, and
+   ESPHome buffers and parses each response in one piece with no streaming
+   option.
+2. **Amount refresh** (after the sync, on the refresh timer, after every
+   action): `GET /stock/products/{id}` per kept item. Small, bounded, and the
+   one that runs after an action asks only about the product that changed.
+
+Both are chains: each request's `on_response` starts the next step, rather than
+the actions that follow it. That holds whether or not ESPHome's HTTP action
+blocks its automation until the response lands, and the scripts that issue one
+request per item are `mode: queued` so a run started from the previous run's
+response waits instead of being dropped.
+
+## The limits worth knowing
+
+| Thing | Value | Why it is a wall |
+|-------|-------|------------------|
+| `max_items` | 32 | The item arrays are fixed-size globals. Past this the panel drops the extras and **says so on screen** rather than quietly showing a short list. |
+| `list_rows` | 7 | LVGL widgets in ESPHome are declared in YAML; there is no runtime creation. The list is seven real rows that get repainted, and the rest is paging. A new size profile that changes this has to add the matching row blocks. |
+| `page_size` / `product_buffer` | 20 / 64 kB | A product page bigger than the buffer arrives truncated and will not parse. The panel detects exactly this and says *"Product list too big — lower page_size"*; `bulk_preview.py` tells you the real number first. |
+| Landscape | — | The size profile is laid out for portrait. Rotating to 90/270 leaves room for about three rows, so `list_rows` has to come down with it. |
+
+## Tests
+
+The rules the panel applies — which products count, how an amount prints, which
+unit goes beside it — exist twice: in `hmi/basil_bulk.h` for the device, and in
+`tools/basil_bulk_rules.py` so they can be run and argued with on a laptop.
+The paged scan is tested end to end against a Grocy-shaped stub server.
+
+```bash
+cd tools && python3 -m unittest discover -s tests
+```
+
+Keep the two copies in step. The tests only watch the Python one.
+
+## What it deliberately does not do
+
+- **No MQTT, no Home Assistant entities.** Adding them would mean a broker back
+  in the path of a device whose whole point is not needing one. Grocy is the
+  source of truth; anything that wants these numbers can ask Grocy.
+- **No undo.** Basil Capture has one because a barcode scan is a reflex you can
+  regret in half a second. Here, every destructive action is a deliberate tap
+  on a named item, and **Set count** fixes any of them in five seconds.
+- **No adding stock.** Buying is Basil Capture's job, or the Grocy UI's. The
+  one correction this panel makes is the recount.
+- **No barcode scanner.** If it has a barcode, scan it into Basil Capture.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

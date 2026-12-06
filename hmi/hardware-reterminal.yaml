@@ -1,0 +1,356 @@
+# =============================================================================
+# Basil Bulk HMI - reTerminal D1001 (800x1280, ESP32-P4)
+# =============================================================================
+# Half of the firmware: the board, and the sizes the shared layout is drawn at.
+# The other half - every screen, every handler, the whole Grocy client - is in
+# basil-bulk.yaml, which includes this file when it is built with `device` set
+# to `reterminal`:
+#
+#   esphome -s device reterminal run basil-bulk.yaml
+#
+# or by opening basil-bulk-reterminal.yaml in the ESPHome dashboard.
+#
+# Nothing in here decides behaviour. If you find yourself wanting to change
+# what a screen DOES from this file, it belongs in basil-bulk.yaml instead, so
+# a second panel profile added later gets it too.
+#
+# The board half is lifted verbatim from Basil Capture's hardware-reterminal
+# .yaml - same unit, same pins, same two UNVERIFIED values flagged below. The
+# size profile is NOT: Basil Capture draws one big result at a time and this
+# draws a list, so every number past the banner is its own.
+#
+# Needs a recent ESPHome (2026.10+): ESP32-P4, esp32_hosted, the mipi_dsi
+# SEEED-RETERMINAL-D1001 preset and the gsl3670 touch driver.
+#
+# First flash over USB-C; afterwards OTA.
+# =============================================================================
+
+substitutions:
+  name: basil-bulk-reterminal
+  friendly_name: Basil Bulk
+  # 0 = portrait (native), and the list wants portrait: seven rows fit at a
+  # readable size. 90/270 turn it landscape on the included stand, which drops
+  # the list to three rows - ${list_rows} below must be changed to match, or
+  # four of the seven rows draw off-screen.
+  rotation: "0"
+
+  # --- Size profile ----------------------------------------------------------
+  # Every number the shared lvgl: block reads, at this panel's scale. These are
+  # not derived from anything: they are what the screen was laid out to on an
+  # 800x1280 panel, so change one against the glass rather than by arithmetic.
+  #
+  # The logo is scaled from an 804x615 source.
+  logo_size: 104x80
+
+  # Header banner: height, and where the wordmark, the leaf and the page name
+  # sit in it. Same as Basil Capture's, so the two panels read as one family.
+  banner_h: "120"
+  brand_x: "36"
+  leaf_x: "186"
+  page_title_x: "-36"
+
+  # The round header/footer buttons (gear, refresh, back) and the Done buttons:
+  # one tap target size, a radius of half it, and the right-hand slots they
+  # occupy. 20 px from the screen edge, 40 px between buttons - double the edge
+  # margin, so a thumb aimed at one doesn't land on its neighbour.
+  tap_target: "96"
+  tap_target_r: "48"
+  icon_x1: "-20"
+  icon_x2: "-156"
+  icon_x3: "-292"
+  spinner_arc: "10"
+
+  # --- The list --------------------------------------------------------------
+  # How many item rows exist as widgets. This is a HARD limit, not a hint:
+  # LVGL widgets in ESPHome are declared in YAML and cannot be created at
+  # runtime, so the list is ${list_rows} real rows that get repainted, and
+  # anything past them is reached by paging. Changing this means adding or
+  # removing the matching row blocks in basil-bulk.yaml - they are written out
+  # one by one on purpose, because there is no loop that could write them.
+  list_rows: "7"
+
+  # A row: the full width minus the side margins, and tall enough that the
+  # count is legible standing up from across the counter.
+  row_w: 94%
+  row_h: "132"
+  row_r: "20"
+  row_gap: "10"
+  # Inside a row: the name column on the left, then the count, then the take
+  # button pinned to the right edge.
+  row_name_w: 48%
+  row_count_x: "-132"
+  row_take_x: "-16"
+  row_take_w: "104"
+  row_take_h: "104"
+  row_take_r: "52"
+  # The low-stock dot that sits left of the name when a count is at or under
+  # the product's Grocy minimum.
+  row_dot: "20"
+
+  # Inside a row, left to right: the low-stock dot, the name, the count (a
+  # fixed-width label with its text right-aligned inside it, so repainting a
+  # 3-digit count as a 1-digit one does not shift it - LVGL aligns an object
+  # once at creation and lv_label_set_text() does not re-run that), the unit
+  # under the count, and the take button.
+  row_dot_x: "20"
+  row_name_x: "56"
+  row_count_w: "240"
+  row_count_dy: "-18"
+  row_unit_dy: "42"
+
+  # Footer: the pager (left arrow, "1 / 3", right arrow) and the two round
+  # buttons opposite it.
+  footer_h: "128"
+  pager_btn: "88"
+  pager_btn_r: "44"
+  pager_x: "40"
+  pager_gap: "24"
+
+  # --- Item page -------------------------------------------------------------
+  # One product, blown up: the name, the count, and the four things you can do
+  # to it. The buttons are a 2x2 grid rather than a row, because four targets
+  # across 800 px would each be thumb-sized at best.
+  item_count_dy: "-80"
+  item_btn_w: "340"
+  item_btn_h: "120"
+  item_btn_r: "24"
+  item_btn_gap: "28"
+  item_grid_dy: "120"
+
+  # --- Keypad ----------------------------------------------------------------
+  # Set-the-count keypad: a 3x4 grid of digits over the entry line. Sized so
+  # the whole thing sits in the lower two thirds, within thumb reach of
+  # whoever is holding the box of batteries in the other hand.
+  keypad_entry_h: "120"
+  keypad_btn: "200"
+  keypad_btn_h: "140"
+  keypad_btn_r: "20"
+  keypad_gap: "16"
+  keypad_dy: "80"
+
+  # --- Toast -----------------------------------------------------------------
+  # The strip under the banner that says what just happened. It overlays the
+  # list rather than displacing it, so rows never jump under a thumb.
+  toast_h: "104"
+  toast_w: 94%
+
+  # --- Settings --------------------------------------------------------------
+  # The column is sized to its content and clips its children, so it needs room
+  # for the knob overhang: knob_pad is how far each knob draws past its track,
+  # and the column pads for it top and bottom - without that the last slider
+  # sits flush with the bottom edge and its knob comes out flat.
+  settings_col_w: 80%
+  settings_pad_row: "28"
+  settings_spacer_h: "24"
+  slider_h: "40"
+  knob_pad: "16"
+  done_w: "320"
+  done_y: "-48"
+
+  # Font slots. LVGL's built-in montserrat_* come in one weight only, so the
+  # bold ones are pulled from Google Fonts in font: below.
+  font_title: font_bold_64      # the screen title / item name on the item page
+  font_brand: montserrat_48     # "Basil" in the banner
+  font_page: montserrat_36      # the page name opposite it
+  font_body: montserrat_48      # product name in a list row
+  font_label: montserrat_36     # section labels, units, secondary text
+  font_footer: montserrat_32    # the footer line, the pager
+  font_count: font_bold_64      # a row's remaining count
+  font_count_big: font_bold_96  # the count on the item page
+  font_value: font_bold_48      # a setting's current value
+  font_done: font_bold_48       # the Done / action buttons
+  font_key: font_bold_64        # keypad digits
+
+esphome:
+  min_version: 2026.10.0
+
+# --- ESP32-P4 -----------------------------------------------------------------
+esp32:
+  variant: esp32p4
+  flash_size: 32MB
+  cpu_frequency: 360MHz
+  # UNVERIFIED for production units: the community configs set this because
+  # early D1001s ship with pre-v3 P4 silicon. If the build or boot fails, try
+  # false.
+  engineering_sample: true
+  framework:
+    type: esp-idf
+    advanced:
+      enable_idf_experimental_features: true
+      execute_from_psram: false
+    sdkconfig_options:
+      CONFIG_ESP32P4_CACHE_L2_CACHE_SIZE_512KB: "y"
+
+psram:
+  speed: 200MHz
+
+# Powers the MIPI-DSI PHY.
+esp_ldo:
+  - channel: 3
+    voltage: 2.5V
+
+logger:
+  level: INFO
+  hardware_uart: USB_SERIAL_JTAG
+
+# Wi-Fi comes from the onboard ESP32-C6 over SDIO.
+esp32_hosted:
+  variant: ESP32C6
+  active_high: true
+  clk_pin: GPIO11
+  cmd_pin: GPIO6
+  d0_pin: GPIO7
+  d1_pin: GPIO8
+  d2_pin: GPIO9
+  d3_pin: GPIO10
+  reset_pin: GPIO13
+
+# --- Buses and IO expander ----------------------------------------------------
+i2c:
+  - id: lcd_i2c
+    sda:
+      number: GPIO37
+      ignore_strapping_warning: true
+    scl:
+      number: GPIO38
+      ignore_strapping_warning: true
+    frequency: 400kHz
+    scan: false
+  - id: misc_i2c
+    sda: GPIO20
+    scl: GPIO21
+    frequency: 400kHz
+    scan: false
+
+xl9535:
+  - id: expander
+    i2c_id: misc_i2c
+    address: 0x20
+
+# Expander lines that must be held on. internal: true keeps them off the web
+# server and out of any discovery.
+switch:
+  # UNVERIFIED pin numbers (from one community post): LCD power enables. If
+  # the backlight comes on but the panel stays black, these are the suspects.
+  - platform: gpio
+    id: lcd_power_en
+    internal: true
+    pin:
+      xl9535: expander
+      number: 0
+    restore_mode: ALWAYS_ON
+  - platform: gpio
+    id: lcd_power_en2
+    internal: true
+    pin:
+      xl9535: expander
+      number: 7
+    restore_mode: ALWAYS_ON
+  # Keeps the unit powered when it runs from its battery.
+  - platform: gpio
+    id: power_hold
+    internal: true
+    pin:
+      xl9535: expander
+      number: 10
+    restore_mode: ALWAYS_ON
+
+# --- Display, backlight, touch ------------------------------------------------
+display:
+  - platform: mipi_dsi
+    model: SEEED-RETERMINAL-D1001
+    id: d1001_display
+    update_interval: never
+    auto_clear_enabled: false
+
+output:
+  - platform: ledc
+    id: backlight_output
+    pin: GPIO14
+    frequency: 1220Hz
+
+light:
+  - platform: monochromatic
+    id: backlight
+    output: backlight_output
+    default_transition_length: 0s
+    gamma_correct: 1.0
+    restore_mode: ALWAYS_ON
+
+# The preset sets pins and calibration. If taps land mirrored or rotated after
+# changing ${rotation}, add a transform: here (swap_xy / mirror_x / mirror_y).
+touchscreen:
+  - platform: gsl3670
+    id: d1001_touchscreen
+    i2c_id: lcd_i2c
+    model: SEEED-RETERMINAL-D1001
+    on_release:
+      then:
+        - light.turn_on: backlight
+        - script.execute: screen_sleep
+
+# BOOT button on the back: wakes the screen.
+binary_sensor:
+  - platform: gpio
+    id: wake_button
+    internal: true
+    pin:
+      number: GPIO35
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+    on_press:
+      then:
+        - light.turn_on: backlight
+        - script.execute: screen_sleep
+
+# Regular text uses LVGL's built-in montserrat_32/36/48. Bold and icons come
+# from Google Fonts at compile time.
+font:
+  - file:
+      type: gfonts
+      family: Montserrat
+      weight: 700
+    id: font_bold_96
+    size: 96
+    bpp: 4
+    # Digits and a decimal point only: this slot never draws a product name,
+    # and the full Latin set at 96 px is a lot of flash for glyphs nothing
+    # asks for.
+    glyphs: " .,0123456789"
+  - file:
+      type: gfonts
+      family: Montserrat
+      weight: 700
+    id: font_bold_64
+    size: 64
+    bpp: 4
+    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+  - file:
+      type: gfonts
+      family: Montserrat
+      weight: 700
+    id: font_bold_48
+    size: 48
+    bpp: 4
+    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+  #   e8b8 = settings      e5d5 = refresh        e5c4 = arrow_back
+  #   e5cb = chevron_left  e5cc = chevron_right  e854 = add_shopping_cart
+  #   e3c9 = edit          e15b = remove (minus) e14a = backspace
+  - file: "gfonts://Material+Symbols+Outlined"
+    id: font_icons
+    size: 56
+    bpp: 4
+    glyphs: ["\U0000e8b8", "\U0000e5d5", "\U0000e5c4", "\U0000e5cb",
+             "\U0000e5cc", "\U0000e854", "\U0000e3c9", "\U0000e15b",
+             "\U0000e14a"]
+
+# The panel the shared lvgl: block draws on. Every page is in basil-bulk.yaml.
+# rotation and byte_order are facts about this panel, so they live here too.
+lvgl:
+  displays:
+    - d1001_display
+  rotation: ${rotation}
+  # Without this the panel shows red/green/blue swapped.
+  byte_order: little_endian
