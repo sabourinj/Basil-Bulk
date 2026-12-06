@@ -180,6 +180,22 @@ captive_portal:
 ota:
   - platform: esphome
 
+# The only way to read this device's log without a cable.
+#
+# Basil Capture can leave `api:` out because it publishes everything it is
+# doing to MQTT, and MQTT carries its logs. This panel has no broker by
+# design, so without this block `esphome logs` has nothing to connect to and
+# answers "Cannot view logs over the network" - which is exactly when you need
+# it, because the thing you are debugging is a request this panel made to a
+# server you cannot see from here.
+#
+# reboot_timeout: 0s is not optional. The default is 15 min, and it reboots the
+# device when no API client has connected in that time - which is every 15
+# minutes forever if you are not running Home Assistant against it. Nothing
+# here needs an API client; the block exists so one CAN connect.
+api:
+  reboot_timeout: 0s
+
 # The Basil sprig, drawn in the banner of every page. Full-color: RGB565 plus
 # alpha_channel keeps the PNG's anti-aliased transparency instead of flattening
 # it to one color, so no image_recolor is applied when it's drawn. The source

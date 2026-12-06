@@ -248,7 +248,11 @@ Keep the two copies in step. The tests only watch the Python one.
 
 - **No MQTT, no Home Assistant entities.** Adding them would mean a broker back
   in the path of a device whose whole point is not needing one. Grocy is the
-  source of truth; anything that wants these numbers can ask Grocy.
+  source of truth; anything that wants these numbers can ask Grocy. There *is*
+  an `api:` block, but only so `esphome logs` has something to connect to —
+  with no broker there is otherwise no way to read this device's log without a
+  cable. Nothing is published through it; HA can adopt the panel and will find
+  little more than its backlight.
 - **No undo.** Basil Capture has one because a barcode scan is a reflex you can
   regret in half a second. Here, every destructive action is a deliberate tap
   on a named item, and **Set count** fixes any of them in five seconds.
