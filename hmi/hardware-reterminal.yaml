@@ -77,7 +77,7 @@ substitutions:
   row_gap: "10"
   # Inside a row: the name column on the left, then the count, then the take
   # button pinned to the right edge.
-  row_name_w: 48%
+  row_name_w: 40%
   row_count_x: "-132"
   row_take_x: "-16"
   row_take_w: "104"
@@ -115,7 +115,13 @@ substitutions:
   item_btn_h: "120"
   item_btn_r: "24"
   item_btn_gap: "28"
-  item_grid_dy: "120"
+  item_grid_dy: "200"
+  # The grid's own width, and it MUST be set. A ROW_WRAP flex container only
+  # wraps when something constrains it; left at SIZE_CONTENT it grows to fit
+  # every child on one row instead - four 340 px buttons become a 1444 px row
+  # on an 800 px screen, and the page scrolls sideways to reach them. This is
+  # two buttons plus one gap, so it wraps 2x2.
+  item_grid_w: "708"
 
   # --- Keypad ----------------------------------------------------------------
   # Set-the-count keypad: a 3x4 grid of digits over the entry line. Sized so
@@ -127,6 +133,16 @@ substitutions:
   keypad_btn_r: "20"
   keypad_gap: "16"
   keypad_dy: "80"
+  # Three keys plus two gaps, for the same reason as item_grid_w above: this
+  # is what makes 12 keys wrap into a 3x4 pad instead of one very long row.
+  keypad_grid_w: "632"
+
+  # --- Sync feedback ---------------------------------------------------------
+  # A loading line under the banner, the same idiom as Basil Capture's
+  # countdown bar, plus a spinner that only appears when there is nothing else
+  # on the screen to look at.
+  sync_bar_h: "8"
+  sync_spinner_dy: "-170"
 
   # --- Toast -----------------------------------------------------------------
   # The strip under the banner that says what just happened. It overlays the

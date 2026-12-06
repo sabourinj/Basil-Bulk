@@ -113,6 +113,11 @@ substitutions:
   # for when you have just ticked one.
   resync_hours: "6"
 
+  # How soon to try again when the panel has nothing to show. Short, because
+  # this is the state where the screen is useless, and cheap, because it is one
+  # request that either works or doesn't.
+  retry_secs: "30"
+
   # Per-request timeout. Grocy on a Pi answers in well under a second; this is
   # loose enough to survive it being busy and tight enough that a dead server
   # shows up as an error rather than a hang.
@@ -166,6 +171,16 @@ esphome:
           if (id(refresh_idx) > 4) id(refresh_idx) = 4;
       - script.execute: sync_settings_widgets
       - script.execute: render_list
+      # Wait for an address before asking Grocy for anything. Nothing else
+      # holds boot here: Basil Capture's MQTT component blocks its setup until
+      # the broker answers, and with no broker this config would otherwise run
+      # the first sync while the radio was still associating - which fails
+      # instantly and leaves "Can't reach Grocy" on a panel that is in fact
+      # about to be perfectly able to reach it.
+      - wait_until:
+          condition:
+            wifi.connected:
+          timeout: 60s
       - script.execute: full_sync
       - script.execute: screen_sleep
 
@@ -344,6 +359,26 @@ globals:
     type: uint32_t
     restore_value: no
     initial_value: "0"
+  # When the product sync last RAN, as opposed to last succeeded. The retry in
+  # interval: below is paced off this, so a Grocy that is down does not get
+  # asked every 15 s - and a sync that has never worked is still retried,
+  # rather than waiting ${resync_hours} h for the scheduled one.
+  - id: last_try_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+
+  # How many products the last COMPLETED sync walked past. Kept in flash and
+  # used as the denominator of the loading bar on every sync after the first:
+  # Grocy has no count endpoint and sends no total header, so the only way to
+  # learn how many products there are is to finish paging through them. Last
+  # time's figure is a good estimate of this time's, and the bar is clamped so
+  # a catalogue that grew just sits at full for the last page or two rather
+  # than overflowing.
+  - id: product_total
+    type: int
+    restore_value: yes
+    initial_value: "0"
 
   # The keypad's digits, as typed. Empty means nothing typed yet.
   - id: keypad_buf
@@ -394,6 +429,7 @@ script:
     then:
       - lambda: |-
           id(busy) = true;
+          id(last_try_ms) = millis();
           id(item_count) = 0;
           id(scan_offset) = 0;
           id(scan_truncated) = false;
@@ -455,11 +491,18 @@ script:
 
                   // A full page means there is probably another one. A short
                   // page is the end of the list.
+                  // Repaint between pages so the loading bar and the
+                  // "N products" line actually move while this runs.
+                  id(render_list).execute();
+
                   if (seen >= ${page_size} && !id(scan_truncated)) {
                     id(fetch_products).execute();
                     return;
                   }
 
+                  // The walk finished, so scan_offset is now a true count of
+                  // the catalogue. Keep it for the next sync's progress bar.
+                  id(product_total) = id(scan_offset);
                   id(last_sync_ms) = millis();
                   if (id(scan_truncated))
                     ESP_LOGW("bulk", "More than ${max_items} bulk products in Grocy - the rest are not shown");
@@ -758,17 +801,49 @@ script:
             lv_label_set_text(id(lbl_pager), buf);
           }
 
+          // --- Are we mid-sync, and how far along? ---
+          // Phase two knows its total exactly (one request per item we have
+          // already found). Phase one does not, and cannot: see product_total.
+          bool phase_two = id(busy) && id(amt_end) >= 0 && id(item_count) > 0;
+          int pct = -1;
+          if (phase_two) {
+            pct = (int) (100.0f * id(amt_idx) / id(item_count));
+          } else if (id(busy) && id(product_total) > 0) {
+            pct = (int) (100.0f * id(scan_offset) / id(product_total));
+          }
+          if (pct > 100) pct = 100;
+          if (pct < 0 && id(busy)) pct = 0;   // first ever sync: a bar at rest
+
+          show(id(sync_bar), id(busy));
+          if (id(busy)) lv_bar_set_value(id(sync_bar), pct < 0 ? 0 : pct, LV_ANIM_OFF);
+
           // The middle of an empty list is the only place this panel has to
-          // explain itself, so it says which of the three empties this is.
+          // explain itself, so it says which of the three empties this is -
+          // or, while a sync is running, how far it has got.
           if (total == 0) {
-            std::string msg = id(empty_msg);
-            if (msg.empty())
-              msg = id(grocy_ok) ? "No bulk items yet - tick the '${grocy_bulk_field}' "
-                                   "field on a product in Grocy"
-                                 : "Reading Grocy...";
+            char work[64];
+            std::string msg;
+            if (phase_two) {
+              snprintf(work, sizeof(work), "Reading counts... %d of %d",
+                       id(amt_idx) + 1, id(item_count));
+              msg = work;
+            } else if (id(busy)) {
+              snprintf(work, sizeof(work), "Reading Grocy... %d products",
+                       id(scan_offset));
+              msg = work;
+            } else {
+              msg = id(empty_msg);
+              if (msg.empty())
+                msg = id(grocy_ok) ? "No bulk items yet - tick the '${grocy_bulk_field}' "
+                                     "field on a product in Grocy"
+                                   : "Reading Grocy...";
+            }
             lv_label_set_text(id(lbl_empty), msg.c_str());
           }
           show(id(lbl_empty), total == 0);
+          // The spinner is for when there is nothing else on the screen to
+          // watch. Once rows exist, the bar under the banner says enough.
+          show(id(sync_spinner), id(busy) && total == 0);
 
           // Truncation is the one state where the list looks complete and
           // isn't, so it gets the footer line to itself.
@@ -894,6 +969,18 @@ interval:
           uint32_t now = millis();
 
           if (now - id(last_sync_ms) >= (uint32_t) ${resync_hours} * 3600UL * 1000UL) {
+            id(full_sync).execute();
+            return;
+          }
+
+          // We have nothing to show. Either the first sync lost a race with
+          // the network, or Grocy was down, or it is still down - and without
+          // this the panel would sit on its error until somebody walked over
+          // and tapped Resync, because the scheduled sync is ${resync_hours} h
+          // away and the amount refresh below needs items to refresh.
+          if (id(item_count) == 0 &&
+              now - id(last_try_ms) >= (uint32_t) ${retry_secs} * 1000UL) {
+            ESP_LOGI("bulk", "Nothing on screen yet - retrying the product sync");
             id(full_sync).execute();
             return;
           }
@@ -1643,6 +1730,41 @@ lvgl:
                                     text_color: ${color_text}
                                     text_font: font_icons
 
+              # A loading line under the banner, visible whenever a sync or a
+              # refresh is in flight. Same place and idiom as Basil Capture's
+              # countdown bar.
+              - bar:
+                  id: sync_bar
+                  hidden: true
+                  align: TOP_MID
+                  y: ${banner_h}
+                  width: 100%
+                  height: ${sync_bar_h}
+                  min_value: 0
+                  max_value: 100
+                  value: 0
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  indicator:
+                    bg_color: ${color_success}
+
+              # Only while the list is empty: once rows exist there is
+              # something to look at and the bar above says the rest.
+              - spinner:
+                  id: sync_spinner
+                  hidden: true
+                  align: CENTER
+                  y: ${sync_spinner_dy}
+                  width: ${tap_target}
+                  height: ${tap_target}
+                  spin_time: 1200ms
+                  arc_length: 60deg
+                  arc_width: ${spinner_arc}
+                  arc_color: ${color_bg_dark}
+                  indicator:
+                    arc_width: ${spinner_arc}
+                    arc_color: ${color_text}
+
               # Shown instead of the rows when there are none: loading, the
               # Grocy error, or the nudge about the userfield.
               - label:
@@ -1876,7 +1998,9 @@ lvgl:
         - obj:
             align: CENTER
             y: ${item_grid_dy}
-            width: SIZE_CONTENT
+            # Explicit, not SIZE_CONTENT: see item_grid_w in the device
+            # profile. A ROW_WRAP flex only wraps when something constrains it.
+            width: ${item_grid_w}
             height: SIZE_CONTENT
             bg_opa: TRANSP
             border_width: 0
@@ -2040,7 +2164,9 @@ lvgl:
         - obj:
             align: CENTER
             y: ${keypad_dy}
-            width: SIZE_CONTENT
+            # Explicit, not SIZE_CONTENT: see keypad_grid_w in the device
+            # profile. A ROW_WRAP flex only wraps when something constrains it.
+            width: ${keypad_grid_w}
             height: SIZE_CONTENT
             bg_opa: TRANSP
             border_width: 0
