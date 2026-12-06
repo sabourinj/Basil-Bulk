@@ -192,7 +192,7 @@ picked up by the next one.
 
 **`!secret` resolves against the Builder's own `secrets.yaml`, not this
 repo's.** It needs five keys: `wifi_ssid`, `wifi_password`, `grocy_url`,
-`grocy_api_key` and `api_encryption_key`.
+`grocy_api_key` and `basil_bulk_encryption_key`.
 
 That last one encrypts the ESPHome API — the channel `esphome logs` and Home
 Assistant use, not the Grocy connection. Generate it with `openssl rand

@@ -233,8 +233,14 @@ api:
   # and put it in the SAME secrets.yaml the rest of these come from - the
   # ESPHome Builder's own, not this repo's - BEFORE the next build, because a
   # !secret that is not there is a build failure, not a warning.
+  #
+  # The name carries the device because that secrets.yaml is shared with
+  # every other ESPHome device in the house, Basil Capture included, and an
+  # API key is per device. Overriding `encryption.key` in the Builder's own
+  # config does NOT substitute for this: !secret is resolved while each file
+  # is parsed, so this file has to load before anything can override it.
   encryption:
-    key: !secret api_encryption_key
+    key: !secret basil_bulk_encryption_key
 
 # The Basil sprig, drawn in the banner of every page. Full-color: RGB565 plus
 # alpha_channel keeps the PNG's anti-aliased transparency instead of flattening
