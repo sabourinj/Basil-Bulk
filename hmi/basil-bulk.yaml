@@ -2206,6 +2206,31 @@ lvgl:
       bg_color: ${color_bg}
       bg_opa: COVER
       widgets:
+        # The same banner as everywhere else, minus the page name: "Starting
+        # Up" is already the only thing on the screen saying so.
+        - obj:
+            align: TOP_MID
+            width: 100%
+            height: ${banner_h}
+            radius: 0
+            bg_color: ${color_bg_dark}
+            bg_opa: COVER
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label:
+                  text: "Basil"
+                  x: ${brand_x}
+                  align: LEFT_MID
+                  text_color: ${color_text}
+                  text_font: ${font_brand}
+              - image:
+                  id: img_leaf_boot
+                  src: basil_leaf
+                  x: ${leaf_x}
+                  align: LEFT_MID
+
         - obj:
             align: CENTER
             width: 80%
