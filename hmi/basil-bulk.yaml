@@ -326,11 +326,6 @@ globals:
     restore_value: no
     initial_value: "0"
 
-  # Which page of the list is on screen, 0-based.
-  - id: page_idx
-    type: int
-    restore_value: no
-    initial_value: "0"
   # The item the item page is showing, or -1 when it is showing nothing.
   - id: sel_idx
     type: int
@@ -493,8 +488,11 @@ script:
           id(scan_offset) = 0;
           id(scan_truncated) = false;
           id(sel_idx) = -1;
-          id(page_idx) = 0;
           id(empty_msg) = "Reading Grocy...";
+          // Back to the top. The list is about to be rebuilt from nothing, and
+          // a scroll position two thirds down a list that no longer exists is
+          // the same bug the page index used to be.
+          lv_obj_scroll_to_y(id(list_box), 0, LV_ANIM_OFF);
       - script.execute: render_list
       - script.execute: fetch_products
 
@@ -825,49 +823,78 @@ script:
   - id: render_list
     then:
       - lambda: |-
-          lv_obj_t* rows[] = {id(row_0), id(row_1), id(row_2), id(row_3), id(row_4), id(row_5), id(row_6)};
-          lv_obj_t* names[] = {id(lbl_name_0), id(lbl_name_1), id(lbl_name_2), id(lbl_name_3), id(lbl_name_4), id(lbl_name_5), id(lbl_name_6)};
-          lv_obj_t* counts[] = {id(lbl_count_0), id(lbl_count_1), id(lbl_count_2), id(lbl_count_3), id(lbl_count_4), id(lbl_count_5), id(lbl_count_6)};
-          lv_obj_t* units[] = {id(lbl_unit_0), id(lbl_unit_1), id(lbl_unit_2), id(lbl_unit_3), id(lbl_unit_4), id(lbl_unit_5), id(lbl_unit_6)};
-          lv_obj_t* dots[] = {id(dot_0), id(dot_1), id(dot_2), id(dot_3), id(dot_4), id(dot_5), id(dot_6)};
+          lv_obj_t* rows[] = {id(row_0), id(row_1), id(row_2), id(row_3),
+              id(row_4), id(row_5), id(row_6), id(row_7), id(row_8),
+              id(row_9), id(row_10), id(row_11), id(row_12), id(row_13),
+              id(row_14), id(row_15), id(row_16), id(row_17), id(row_18),
+              id(row_19), id(row_20), id(row_21), id(row_22), id(row_23),
+              id(row_24), id(row_25), id(row_26), id(row_27), id(row_28),
+              id(row_29), id(row_30), id(row_31)};
+          lv_obj_t* names[] = {id(lbl_name_0), id(lbl_name_1),
+              id(lbl_name_2), id(lbl_name_3), id(lbl_name_4), id(lbl_name_5),
+              id(lbl_name_6), id(lbl_name_7), id(lbl_name_8), id(lbl_name_9),
+              id(lbl_name_10), id(lbl_name_11), id(lbl_name_12),
+              id(lbl_name_13), id(lbl_name_14), id(lbl_name_15),
+              id(lbl_name_16), id(lbl_name_17), id(lbl_name_18),
+              id(lbl_name_19), id(lbl_name_20), id(lbl_name_21),
+              id(lbl_name_22), id(lbl_name_23), id(lbl_name_24),
+              id(lbl_name_25), id(lbl_name_26), id(lbl_name_27),
+              id(lbl_name_28), id(lbl_name_29), id(lbl_name_30),
+              id(lbl_name_31)};
+          lv_obj_t* counts[] = {id(lbl_count_0), id(lbl_count_1),
+              id(lbl_count_2), id(lbl_count_3), id(lbl_count_4),
+              id(lbl_count_5), id(lbl_count_6), id(lbl_count_7),
+              id(lbl_count_8), id(lbl_count_9), id(lbl_count_10),
+              id(lbl_count_11), id(lbl_count_12), id(lbl_count_13),
+              id(lbl_count_14), id(lbl_count_15), id(lbl_count_16),
+              id(lbl_count_17), id(lbl_count_18), id(lbl_count_19),
+              id(lbl_count_20), id(lbl_count_21), id(lbl_count_22),
+              id(lbl_count_23), id(lbl_count_24), id(lbl_count_25),
+              id(lbl_count_26), id(lbl_count_27), id(lbl_count_28),
+              id(lbl_count_29), id(lbl_count_30), id(lbl_count_31)};
+          lv_obj_t* units[] = {id(lbl_unit_0), id(lbl_unit_1),
+              id(lbl_unit_2), id(lbl_unit_3), id(lbl_unit_4), id(lbl_unit_5),
+              id(lbl_unit_6), id(lbl_unit_7), id(lbl_unit_8), id(lbl_unit_9),
+              id(lbl_unit_10), id(lbl_unit_11), id(lbl_unit_12),
+              id(lbl_unit_13), id(lbl_unit_14), id(lbl_unit_15),
+              id(lbl_unit_16), id(lbl_unit_17), id(lbl_unit_18),
+              id(lbl_unit_19), id(lbl_unit_20), id(lbl_unit_21),
+              id(lbl_unit_22), id(lbl_unit_23), id(lbl_unit_24),
+              id(lbl_unit_25), id(lbl_unit_26), id(lbl_unit_27),
+              id(lbl_unit_28), id(lbl_unit_29), id(lbl_unit_30),
+              id(lbl_unit_31)};
+          lv_obj_t* dots[] = {id(dot_0), id(dot_1), id(dot_2), id(dot_3),
+              id(dot_4), id(dot_5), id(dot_6), id(dot_7), id(dot_8),
+              id(dot_9), id(dot_10), id(dot_11), id(dot_12), id(dot_13),
+              id(dot_14), id(dot_15), id(dot_16), id(dot_17), id(dot_18),
+              id(dot_19), id(dot_20), id(dot_21), id(dot_22), id(dot_23),
+              id(dot_24), id(dot_25), id(dot_26), id(dot_27), id(dot_28),
+              id(dot_29), id(dot_30), id(dot_31)};
 
-          const int per_page = ${list_rows};
           int total = id(item_count);
-          int pages = (total + per_page - 1) / per_page;
-          if (pages < 1) pages = 1;
-          if (id(page_idx) >= pages) id(page_idx) = pages - 1;
-          if (id(page_idx) < 0) id(page_idx) = 0;
 
           // lv_obj_set_hidden() rather than add/clear_flag(LV_OBJ_FLAG_HIDDEN):
           // LVGL 9 deprecated the flag calls in favour of the dedicated
           // setters, and this build warns about them.
           auto show = [](lv_obj_t* o, bool visible) { lv_obj_set_hidden(o, !visible); };
 
-          for (int r = 0; r < per_page; r++) {
-            int i = id(page_idx) * per_page + r;
+          // A hidden child is skipped by LVGL's flex layout, so the rows
+          // past the end take up no space and the scroll extent is exactly
+          // the items there are.
+          for (int i = 0; i < ${list_rows}; i++) {
             if (i >= total) {
-              show(rows[r], false);
+              show(rows[i], false);
               continue;
             }
-            show(rows[r], true);
-            lv_label_set_text(names[r], id(item_name)[i].c_str());
-            lv_label_set_text(counts[r], basil_bulk::fmt_amount(id(item_amount)[i]).c_str());
-            lv_label_set_text(units[r], id(item_unit)[i].c_str());
+            show(rows[i], true);
+            lv_label_set_text(names[i], id(item_name)[i].c_str());
+            lv_label_set_text(counts[i], basil_bulk::fmt_amount(id(item_amount)[i]).c_str());
+            lv_label_set_text(units[i], id(item_unit)[i].c_str());
             // A minimum of 0 means the product has none set in Grocy, so there
             // is nothing to be under.
             bool low = id(item_min)[i] > 0 && !std::isnan(id(item_amount)[i]) &&
                        id(item_amount)[i] <= id(item_min)[i];
-            show(dots[r], low);
-          }
-
-          // The pager only earns its space when there is somewhere to page to.
-          show(id(btn_prev), pages > 1);
-          show(id(btn_next), pages > 1);
-          show(id(lbl_pager), pages > 1);
-          if (pages > 1) {
-            char buf[24];
-            snprintf(buf, sizeof(buf), "%d / %d", id(page_idx) + 1, pages);
-            lv_label_set_text(id(lbl_pager), buf);
+            show(dots[i], low);
           }
 
           // --- Are we mid-sync, and how far along? ---
@@ -1366,16 +1393,24 @@ lvgl:
               - obj:
                   id: list_box
                   align: TOP_MID
-                  y: ${banner_h}
+                  y: ${list_y}
                   width: 100%
-                  height: SIZE_CONTENT
+                  height: ${list_h}
                   bg_opa: TRANSP
                   border_width: 0
-                  pad_top: ${list_pad_top}
-                  pad_bottom: ${list_pad_bottom}
+                  pad_top: 0
+                  pad_bottom: 0
                   pad_left: ${row_gap}
                   pad_right: ${row_gap}
-                  scrollable: false
+                  # A window onto the rows rather than a box around all of
+                  # them. Vertical only, so a sideways thumb does not drag the
+                  # list off its own edge; snapped to the top so it comes to
+                  # rest on a row boundary rather than halfway through one;
+                  # and a scrollbar only while it is moving.
+                  scrollable: true
+                  scroll_dir: VER
+                  scroll_snap_y: START
+                  scrollbar_mode: ACTIVE
                   layout:
                     type: flex
                     flex_flow: column
@@ -1384,7 +1419,30 @@ lvgl:
                     flex_align_track: center
                     pad_row: ${row_gap}
                   widgets:
-                    # --- Row 0 ---
+                    # ${list_rows} rows, one per slot in the item arrays, and the
+                    # list above scrolls them. They used to be one screenful
+                    # that got repainted with a pager under it, which is what
+                    # you do when widgets cannot be made at runtime - but
+                    # ${max_items} is the ceiling anyway, so declaring all of
+                    # them costs a fixed amount of RAM and buys a list that
+                    # behaves like a list.
+                    #
+                    # Each row is a button holding a smaller button: LVGL
+                    # gives a click to the innermost clickable widget, so the
+                    # minus takes one and the rest of the row opens the item.
+                    # A drag on either scrolls the list instead, because the
+                    # scroll chain hands the gesture to the parent once it
+                    # passes the threshold.
+                    #
+                    # The dot is the low-stock mark. The count and unit are
+                    # fixed-width with their text right-aligned INSIDE them,
+                    # rather than labels that shrink to fit: LVGL positions an
+                    # object once at creation and lv_label_set_text() does not
+                    # re-run that, so a self-sized count would walk sideways
+                    # every time it went from 3 digits to 2. The name is one
+                    # line tall for the same kind of reason - DOT truncates
+                    # when the text runs out of HEIGHT, so a label free to
+                    # grow downwards would wrap instead of ever dotting.
                     - button:
                         id: row_0
                         hidden: true
@@ -1398,11 +1456,9 @@ lvgl:
                         pad_all: 0
                         on_click:
                           then:
-                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 0;'
+                            - lambda: 'id(sel_idx) = 0;'
                             - script.execute: open_item
                         widgets:
-                          # Low-stock dot. Hidden unless the product has a Grocy
-                          # minimum and is at or under it.
                           - obj:
                               id: dot_0
                               hidden: true
@@ -1420,18 +1476,10 @@ lvgl:
                               align: LEFT_MID
                               x: ${row_name_x}
                               width: ${row_name_w}
-                              # One line tall: DOT truncates when the text runs out
-                              # of HEIGHT, so a label free to grow downwards wraps
-                              # onto a second line instead of ever dotting.
                               height: 60
                               long_mode: DOT
                               text_color: ${color_text}
                               text_font: ${font_body}
-                          # Fixed width with the text right-aligned INSIDE it, rather
-                          # than a label that shrinks to its text: LVGL positions an
-                          # object once at creation and lv_label_set_text() does not
-                          # re-run that, so a self-sized count would walk sideways
-                          # every time it went from 3 digits to 2.
                           - label:
                               id: lbl_count_0
                               text: ""
@@ -1452,9 +1500,6 @@ lvgl:
                               text_align: RIGHT
                               text_color: ${color_text_dim}
                               text_font: ${font_footer}
-                          # Take one. A child button inside the row button: LVGL
-                          # gives the click to the innermost clickable widget, so
-                          # this takes one and the rest of the row opens the item.
                           - button:
                               id: btn_take_0
                               align: RIGHT_MID
@@ -1469,7 +1514,7 @@ lvgl:
                               on_click:
                                 then:
                                   - lambda: |-
-                                      id(act_idx) = id(page_idx) * 7 + 0;
+                                      id(act_idx) = 0;
                                       id(act_amount) = 1;
                                   - script.execute: consume_run
                               widgets:
@@ -1478,7 +1523,6 @@ lvgl:
                                     align: CENTER
                                     text_color: ${color_text}
                                     text_font: font_icons
-                    # --- Row 1 ---
                     - button:
                         id: row_1
                         hidden: true
@@ -1492,11 +1536,9 @@ lvgl:
                         pad_all: 0
                         on_click:
                           then:
-                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 1;'
+                            - lambda: 'id(sel_idx) = 1;'
                             - script.execute: open_item
                         widgets:
-                          # Low-stock dot. Hidden unless the product has a Grocy
-                          # minimum and is at or under it.
                           - obj:
                               id: dot_1
                               hidden: true
@@ -1514,18 +1556,10 @@ lvgl:
                               align: LEFT_MID
                               x: ${row_name_x}
                               width: ${row_name_w}
-                              # One line tall: DOT truncates when the text runs out
-                              # of HEIGHT, so a label free to grow downwards wraps
-                              # onto a second line instead of ever dotting.
                               height: 60
                               long_mode: DOT
                               text_color: ${color_text}
                               text_font: ${font_body}
-                          # Fixed width with the text right-aligned INSIDE it, rather
-                          # than a label that shrinks to its text: LVGL positions an
-                          # object once at creation and lv_label_set_text() does not
-                          # re-run that, so a self-sized count would walk sideways
-                          # every time it went from 3 digits to 2.
                           - label:
                               id: lbl_count_1
                               text: ""
@@ -1546,9 +1580,6 @@ lvgl:
                               text_align: RIGHT
                               text_color: ${color_text_dim}
                               text_font: ${font_footer}
-                          # Take one. A child button inside the row button: LVGL
-                          # gives the click to the innermost clickable widget, so
-                          # this takes one and the rest of the row opens the item.
                           - button:
                               id: btn_take_1
                               align: RIGHT_MID
@@ -1563,7 +1594,7 @@ lvgl:
                               on_click:
                                 then:
                                   - lambda: |-
-                                      id(act_idx) = id(page_idx) * 7 + 1;
+                                      id(act_idx) = 1;
                                       id(act_amount) = 1;
                                   - script.execute: consume_run
                               widgets:
@@ -1572,7 +1603,6 @@ lvgl:
                                     align: CENTER
                                     text_color: ${color_text}
                                     text_font: font_icons
-                    # --- Row 2 ---
                     - button:
                         id: row_2
                         hidden: true
@@ -1586,11 +1616,9 @@ lvgl:
                         pad_all: 0
                         on_click:
                           then:
-                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 2;'
+                            - lambda: 'id(sel_idx) = 2;'
                             - script.execute: open_item
                         widgets:
-                          # Low-stock dot. Hidden unless the product has a Grocy
-                          # minimum and is at or under it.
                           - obj:
                               id: dot_2
                               hidden: true
@@ -1608,18 +1636,10 @@ lvgl:
                               align: LEFT_MID
                               x: ${row_name_x}
                               width: ${row_name_w}
-                              # One line tall: DOT truncates when the text runs out
-                              # of HEIGHT, so a label free to grow downwards wraps
-                              # onto a second line instead of ever dotting.
                               height: 60
                               long_mode: DOT
                               text_color: ${color_text}
                               text_font: ${font_body}
-                          # Fixed width with the text right-aligned INSIDE it, rather
-                          # than a label that shrinks to its text: LVGL positions an
-                          # object once at creation and lv_label_set_text() does not
-                          # re-run that, so a self-sized count would walk sideways
-                          # every time it went from 3 digits to 2.
                           - label:
                               id: lbl_count_2
                               text: ""
@@ -1640,9 +1660,6 @@ lvgl:
                               text_align: RIGHT
                               text_color: ${color_text_dim}
                               text_font: ${font_footer}
-                          # Take one. A child button inside the row button: LVGL
-                          # gives the click to the innermost clickable widget, so
-                          # this takes one and the rest of the row opens the item.
                           - button:
                               id: btn_take_2
                               align: RIGHT_MID
@@ -1657,7 +1674,7 @@ lvgl:
                               on_click:
                                 then:
                                   - lambda: |-
-                                      id(act_idx) = id(page_idx) * 7 + 2;
+                                      id(act_idx) = 2;
                                       id(act_amount) = 1;
                                   - script.execute: consume_run
                               widgets:
@@ -1666,7 +1683,6 @@ lvgl:
                                     align: CENTER
                                     text_color: ${color_text}
                                     text_font: font_icons
-                    # --- Row 3 ---
                     - button:
                         id: row_3
                         hidden: true
@@ -1680,11 +1696,9 @@ lvgl:
                         pad_all: 0
                         on_click:
                           then:
-                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 3;'
+                            - lambda: 'id(sel_idx) = 3;'
                             - script.execute: open_item
                         widgets:
-                          # Low-stock dot. Hidden unless the product has a Grocy
-                          # minimum and is at or under it.
                           - obj:
                               id: dot_3
                               hidden: true
@@ -1702,18 +1716,10 @@ lvgl:
                               align: LEFT_MID
                               x: ${row_name_x}
                               width: ${row_name_w}
-                              # One line tall: DOT truncates when the text runs out
-                              # of HEIGHT, so a label free to grow downwards wraps
-                              # onto a second line instead of ever dotting.
                               height: 60
                               long_mode: DOT
                               text_color: ${color_text}
                               text_font: ${font_body}
-                          # Fixed width with the text right-aligned INSIDE it, rather
-                          # than a label that shrinks to its text: LVGL positions an
-                          # object once at creation and lv_label_set_text() does not
-                          # re-run that, so a self-sized count would walk sideways
-                          # every time it went from 3 digits to 2.
                           - label:
                               id: lbl_count_3
                               text: ""
@@ -1734,9 +1740,6 @@ lvgl:
                               text_align: RIGHT
                               text_color: ${color_text_dim}
                               text_font: ${font_footer}
-                          # Take one. A child button inside the row button: LVGL
-                          # gives the click to the innermost clickable widget, so
-                          # this takes one and the rest of the row opens the item.
                           - button:
                               id: btn_take_3
                               align: RIGHT_MID
@@ -1751,7 +1754,7 @@ lvgl:
                               on_click:
                                 then:
                                   - lambda: |-
-                                      id(act_idx) = id(page_idx) * 7 + 3;
+                                      id(act_idx) = 3;
                                       id(act_amount) = 1;
                                   - script.execute: consume_run
                               widgets:
@@ -1760,7 +1763,6 @@ lvgl:
                                     align: CENTER
                                     text_color: ${color_text}
                                     text_font: font_icons
-                    # --- Row 4 ---
                     - button:
                         id: row_4
                         hidden: true
@@ -1774,11 +1776,9 @@ lvgl:
                         pad_all: 0
                         on_click:
                           then:
-                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 4;'
+                            - lambda: 'id(sel_idx) = 4;'
                             - script.execute: open_item
                         widgets:
-                          # Low-stock dot. Hidden unless the product has a Grocy
-                          # minimum and is at or under it.
                           - obj:
                               id: dot_4
                               hidden: true
@@ -1796,18 +1796,10 @@ lvgl:
                               align: LEFT_MID
                               x: ${row_name_x}
                               width: ${row_name_w}
-                              # One line tall: DOT truncates when the text runs out
-                              # of HEIGHT, so a label free to grow downwards wraps
-                              # onto a second line instead of ever dotting.
                               height: 60
                               long_mode: DOT
                               text_color: ${color_text}
                               text_font: ${font_body}
-                          # Fixed width with the text right-aligned INSIDE it, rather
-                          # than a label that shrinks to its text: LVGL positions an
-                          # object once at creation and lv_label_set_text() does not
-                          # re-run that, so a self-sized count would walk sideways
-                          # every time it went from 3 digits to 2.
                           - label:
                               id: lbl_count_4
                               text: ""
@@ -1828,9 +1820,6 @@ lvgl:
                               text_align: RIGHT
                               text_color: ${color_text_dim}
                               text_font: ${font_footer}
-                          # Take one. A child button inside the row button: LVGL
-                          # gives the click to the innermost clickable widget, so
-                          # this takes one and the rest of the row opens the item.
                           - button:
                               id: btn_take_4
                               align: RIGHT_MID
@@ -1845,7 +1834,7 @@ lvgl:
                               on_click:
                                 then:
                                   - lambda: |-
-                                      id(act_idx) = id(page_idx) * 7 + 4;
+                                      id(act_idx) = 4;
                                       id(act_amount) = 1;
                                   - script.execute: consume_run
                               widgets:
@@ -1854,7 +1843,6 @@ lvgl:
                                     align: CENTER
                                     text_color: ${color_text}
                                     text_font: font_icons
-                    # --- Row 5 ---
                     - button:
                         id: row_5
                         hidden: true
@@ -1868,11 +1856,9 @@ lvgl:
                         pad_all: 0
                         on_click:
                           then:
-                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 5;'
+                            - lambda: 'id(sel_idx) = 5;'
                             - script.execute: open_item
                         widgets:
-                          # Low-stock dot. Hidden unless the product has a Grocy
-                          # minimum and is at or under it.
                           - obj:
                               id: dot_5
                               hidden: true
@@ -1890,18 +1876,10 @@ lvgl:
                               align: LEFT_MID
                               x: ${row_name_x}
                               width: ${row_name_w}
-                              # One line tall: DOT truncates when the text runs out
-                              # of HEIGHT, so a label free to grow downwards wraps
-                              # onto a second line instead of ever dotting.
                               height: 60
                               long_mode: DOT
                               text_color: ${color_text}
                               text_font: ${font_body}
-                          # Fixed width with the text right-aligned INSIDE it, rather
-                          # than a label that shrinks to its text: LVGL positions an
-                          # object once at creation and lv_label_set_text() does not
-                          # re-run that, so a self-sized count would walk sideways
-                          # every time it went from 3 digits to 2.
                           - label:
                               id: lbl_count_5
                               text: ""
@@ -1922,9 +1900,6 @@ lvgl:
                               text_align: RIGHT
                               text_color: ${color_text_dim}
                               text_font: ${font_footer}
-                          # Take one. A child button inside the row button: LVGL
-                          # gives the click to the innermost clickable widget, so
-                          # this takes one and the rest of the row opens the item.
                           - button:
                               id: btn_take_5
                               align: RIGHT_MID
@@ -1939,7 +1914,7 @@ lvgl:
                               on_click:
                                 then:
                                   - lambda: |-
-                                      id(act_idx) = id(page_idx) * 7 + 5;
+                                      id(act_idx) = 5;
                                       id(act_amount) = 1;
                                   - script.execute: consume_run
                               widgets:
@@ -1948,7 +1923,6 @@ lvgl:
                                     align: CENTER
                                     text_color: ${color_text}
                                     text_font: font_icons
-                    # --- Row 6 ---
                     - button:
                         id: row_6
                         hidden: true
@@ -1962,11 +1936,9 @@ lvgl:
                         pad_all: 0
                         on_click:
                           then:
-                            - lambda: 'id(sel_idx) = id(page_idx) * 7 + 6;'
+                            - lambda: 'id(sel_idx) = 6;'
                             - script.execute: open_item
                         widgets:
-                          # Low-stock dot. Hidden unless the product has a Grocy
-                          # minimum and is at or under it.
                           - obj:
                               id: dot_6
                               hidden: true
@@ -1984,18 +1956,10 @@ lvgl:
                               align: LEFT_MID
                               x: ${row_name_x}
                               width: ${row_name_w}
-                              # One line tall: DOT truncates when the text runs out
-                              # of HEIGHT, so a label free to grow downwards wraps
-                              # onto a second line instead of ever dotting.
                               height: 60
                               long_mode: DOT
                               text_color: ${color_text}
                               text_font: ${font_body}
-                          # Fixed width with the text right-aligned INSIDE it, rather
-                          # than a label that shrinks to its text: LVGL positions an
-                          # object once at creation and lv_label_set_text() does not
-                          # re-run that, so a self-sized count would walk sideways
-                          # every time it went from 3 digits to 2.
                           - label:
                               id: lbl_count_6
                               text: ""
@@ -2016,9 +1980,6 @@ lvgl:
                               text_align: RIGHT
                               text_color: ${color_text_dim}
                               text_font: ${font_footer}
-                          # Take one. A child button inside the row button: LVGL
-                          # gives the click to the innermost clickable widget, so
-                          # this takes one and the rest of the row opens the item.
                           - button:
                               id: btn_take_6
                               align: RIGHT_MID
@@ -2033,7 +1994,7 @@ lvgl:
                               on_click:
                                 then:
                                   - lambda: |-
-                                      id(act_idx) = id(page_idx) * 7 + 6;
+                                      id(act_idx) = 6;
                                       id(act_amount) = 1;
                                   - script.execute: consume_run
                               widgets:
@@ -2042,7 +2003,2006 @@ lvgl:
                                     align: CENTER
                                     text_color: ${color_text}
                                     text_font: font_icons
-
+                    - button:
+                        id: row_7
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 7;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_7
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_7
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_7
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_7
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_7
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 7;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_8
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 8;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_8
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_8
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_8
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_8
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_8
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 8;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_9
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 9;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_9
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_9
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_9
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_9
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_9
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 9;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_10
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 10;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_10
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_10
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_10
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_10
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_10
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 10;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_11
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 11;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_11
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_11
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_11
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_11
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_11
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 11;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_12
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 12;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_12
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_12
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_12
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_12
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_12
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 12;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_13
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 13;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_13
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_13
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_13
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_13
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_13
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 13;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_14
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 14;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_14
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_14
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_14
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_14
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_14
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 14;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_15
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 15;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_15
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_15
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_15
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_15
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_15
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 15;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_16
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 16;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_16
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_16
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_16
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_16
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_16
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 16;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_17
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 17;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_17
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_17
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_17
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_17
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_17
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 17;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_18
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 18;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_18
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_18
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_18
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_18
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_18
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 18;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_19
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 19;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_19
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_19
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_19
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_19
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_19
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 19;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_20
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 20;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_20
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_20
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_20
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_20
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_20
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 20;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_21
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 21;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_21
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_21
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_21
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_21
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_21
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 21;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_22
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 22;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_22
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_22
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_22
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_22
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_22
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 22;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_23
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 23;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_23
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_23
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_23
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_23
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_23
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 23;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_24
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 24;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_24
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_24
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_24
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_24
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_24
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 24;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_25
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 25;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_25
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_25
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_25
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_25
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_25
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 25;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_26
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 26;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_26
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_26
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_26
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_26
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_26
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 26;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_27
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 27;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_27
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_27
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_27
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_27
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_27
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 27;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_28
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 28;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_28
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_28
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_28
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_28
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_28
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 28;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_29
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 29;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_29
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_29
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_29
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_29
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_29
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 29;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_30
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 30;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_30
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_30
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_30
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_30
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_30
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 30;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
+                    - button:
+                        id: row_31
+                        hidden: true
+                        width: ${row_w}
+                        height: ${row_h}
+                        radius: ${row_r}
+                        bg_color: ${color_bg_dark}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        pad_all: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(sel_idx) = 31;'
+                            - script.execute: open_item
+                        widgets:
+                          - obj:
+                              id: dot_31
+                              hidden: true
+                              align: LEFT_MID
+                              x: ${row_dot_x}
+                              width: ${row_dot}
+                              height: ${row_dot}
+                              radius: ${row_dot}
+                              bg_color: ${color_low}
+                              bg_opa: COVER
+                              border_width: 0
+                          - label:
+                              id: lbl_name_31
+                              text: ""
+                              align: LEFT_MID
+                              x: ${row_name_x}
+                              width: ${row_name_w}
+                              height: 60
+                              long_mode: DOT
+                              text_color: ${color_text}
+                              text_font: ${font_body}
+                          - label:
+                              id: lbl_count_31
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_count_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text}
+                              text_font: ${font_count}
+                          - label:
+                              id: lbl_unit_31
+                              text: ""
+                              align: RIGHT_MID
+                              x: ${row_count_x}
+                              y: ${row_unit_dy}
+                              width: ${row_count_w}
+                              text_align: RIGHT
+                              text_color: ${color_text_dim}
+                              text_font: ${font_footer}
+                          - button:
+                              id: btn_take_31
+                              align: RIGHT_MID
+                              x: ${row_take_x}
+                              width: ${row_take_w}
+                              height: ${row_take_h}
+                              radius: ${row_take_r}
+                              bg_color: ${color_bg}
+                              bg_opa: COVER
+                              border_width: 0
+                              shadow_width: 0
+                              on_click:
+                                then:
+                                  - lambda: |-
+                                      id(act_idx) = 31;
+                                      id(act_amount) = 1;
+                                  - script.execute: consume_run
+                              widgets:
+                                - label:
+                                    text: "\U0000e15b"
+                                    align: CENTER
+                                    text_color: ${color_text}
+                                    text_font: font_icons
               # A loading line under the banner, visible whenever a sync or a
               # refresh is in flight. Same place and idiom as Basil Capture's
               # countdown bar.
@@ -2096,64 +4056,6 @@ lvgl:
                   text_font: ${font_footer}
 
               # --- Footer: pager on the left, controls on the right ---
-              - button:
-                  id: btn_prev
-                  hidden: true
-                  align: BOTTOM_LEFT
-                  x: ${pager_x}
-                  y: -20
-                  width: ${pager_btn}
-                  height: ${pager_btn}
-                  radius: ${pager_btn_r}
-                  bg_color: ${color_bg_dark}
-                  bg_opa: COVER
-                  border_width: 0
-                  shadow_width: 0
-                  on_click:
-                    then:
-                      - lambda: 'id(page_idx)--;'
-                      - script.execute: render_list
-                  widgets:
-                    - label:
-                        text: "\U0000e5cb"
-                        align: CENTER
-                        text_color: ${color_text}
-                        text_font: font_icons
-              - label:
-                  id: lbl_pager
-                  hidden: true
-                  text: "1 / 1"
-                  align: BOTTOM_LEFT
-                  x: 160
-                  y: -44
-                  width: 160
-                  text_align: CENTER
-                  text_color: ${color_text_dim}
-                  text_font: ${font_footer}
-              - button:
-                  id: btn_next
-                  hidden: true
-                  align: BOTTOM_LEFT
-                  x: 336
-                  y: -20
-                  width: ${pager_btn}
-                  height: ${pager_btn}
-                  radius: ${pager_btn_r}
-                  bg_color: ${color_bg_dark}
-                  bg_opa: COVER
-                  border_width: 0
-                  shadow_width: 0
-                  on_click:
-                    then:
-                      - lambda: 'id(page_idx)++;'
-                      - script.execute: render_list
-                  widgets:
-                    - label:
-                        text: "\U0000e5cc"
-                        align: CENTER
-                        text_color: ${color_text}
-                        text_font: font_icons
-
               - button:
                   id: btn_refresh
                   align: BOTTOM_RIGHT
@@ -2269,7 +4171,7 @@ lvgl:
                   # These are two different waits and which one you are in is
                   # the useful part; two near-identical strings would make the
                   # moment the first ends easy to miss.
-                  text: "waiting for wifi..."
+                  text: "Waiting for WiFi..."
                   width: 100%
                   text_align: CENTER
                   long_mode: WRAP

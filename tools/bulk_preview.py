@@ -29,7 +29,7 @@ from grocy import Grocy, GrocyError, resolve
 DEFAULT_FIELD = "bulk"
 DEFAULT_PAGE_SIZE = 20
 DEFAULT_MAX_ITEMS = 32
-LIST_ROWS = 6
+LIST_ROWS = 32
 PRODUCT_BUFFER = 65536
 
 
@@ -117,9 +117,8 @@ def main() -> int:
         print(f"{name.ljust(width)}  {fmt_amount(amount):>8}  {unit}{flag}")
 
     print()
-    pages = (len(rows) + LIST_ROWS - 1) // LIST_ROWS
     print(f"{len(rows)} item(s), "
-          f"{pages} page(s) of {LIST_ROWS} on the panel.")
+          f"{len(rows)} of {LIST_ROWS} rows used on the panel.")
 
     print(f"\nLargest response read: {biggest_page:,} bytes "
           f"(the panel's product_buffer is {PRODUCT_BUFFER:,}).")

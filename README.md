@@ -67,10 +67,18 @@ useless. It gives way the moment Grocy answers either way, or after
 `startup_grace` (90 s) if it never does, because a panel stuck on **Starting
 Up** tells you less than a list with an error under it.
 
-**The list.** Six items a page, biggest thing on the row being the count.
+**The list.** Scrolls by touch, biggest thing on the row being the count.
 A `−` button on each row takes one off the shelf — the common case, one tap,
 no navigation. An amber dot appears when a count is at or under the product's
-Grocy minimum. The footer pages through, refreshes, and opens settings.
+Grocy minimum. The footer refreshes and opens settings.
+
+All `max_items` rows exist as real widgets and LVGL scrolls the window over
+them — six and a bit are visible, and that bit of a seventh is the whole
+affordance. It was a pager until it wasn't: declaring every row costs a fixed
+amount of RAM, and the ceiling was already `max_items`, so there was nothing
+to be gained by repainting one screenful. Dragging a row scrolls rather than
+taps it, because LVGL hands the gesture up the scroll chain once it passes
+the threshold.
 
 **The status line** is the bottom of that footer, and it is the one place the
 panel explains itself: what a sync is doing and how far it has got, what Grocy
@@ -221,7 +229,7 @@ AA battery             31  Pieces  <- low
 Dishwasher tabs        44  Pieces
 Paper towels            6  Rolls
 
-3 item(s), 1 page(s) of 6 on the panel.
+3 item(s), 3 of 32 rows used.
 
 Largest response read: 18,402 bytes (the panel's product_buffer is 65,536).
 ```
@@ -253,9 +261,9 @@ response waits instead of being dropped.
 | Thing | Value | Why it is a wall |
 |-------|-------|------------------|
 | `max_items` | 32 | The item arrays are fixed-size globals. Past this the panel drops the extras and **says so on screen** rather than quietly showing a short list. |
-| `list_rows` | 6 | LVGL widgets in ESPHome are declared in YAML; there is no runtime creation. The list is six real rows that get repainted, and the rest is paging. A new size profile that changes this has to add the matching row blocks. |
+| `list_rows` | 32 | LVGL widgets in ESPHome are declared in YAML; there is no runtime creation, so every row the list can ever show is written out before the build. It must equal `max_items`: row N is item N. Changing it means regenerating the row blocks. |
 | `page_size` / `product_buffer` | 20 / 64 kB | A product page bigger than the buffer arrives truncated and will not parse. The panel detects exactly this and says *"Product list too big — lower page_size"*; `bulk_preview.py` tells you the real number first. |
-| Landscape | — | The size profile is laid out for portrait. Rotating to 90/270 leaves room for about three rows, so `list_rows` has to come down with it. |
+| Landscape | — | The size profile is laid out for portrait. Rotating to 90/270 leaves room for about three rows in the window, so `list_h` has to come down with it. |
 
 ## Tests
 

@@ -28,10 +28,10 @@
 substitutions:
   name: basil-bulk-reterminal
   friendly_name: Basil Bulk
-  # 0 = portrait (native), and the list wants portrait: seven rows fit at a
-  # readable size. 90/270 turn it landscape on the included stand, which drops
-  # the list to three rows - ${list_rows} below must be changed to match, or
-  # four of the seven rows draw off-screen.
+  # 0 = portrait (native), and the list wants portrait: six rows and a bit of
+  # a seventh are in the scroll window at a readable size. 90/270 turn it
+  # landscape on the included stand, which leaves room for about three -
+  # ${list_h} below has to come down with it.
   rotation: "0"
 
   # --- Size profile ----------------------------------------------------------
@@ -91,11 +91,13 @@ substitutions:
   # --- The list --------------------------------------------------------------
   # How many item rows exist as widgets. This is a HARD limit, not a hint:
   # LVGL widgets in ESPHome are declared in YAML and cannot be created at
-  # runtime, so the list is ${list_rows} real rows that get repainted, and
-  # anything past them is reached by paging. Changing this means adding or
-  # removing the matching row blocks in basil-bulk.yaml - they are written out
-  # one by one on purpose, because there is no loop that could write them.
-  list_rows: "6"
+  # runtime, so every row the list can ever show has to be written out before
+  # the build. It must equal max_items in basil-bulk.yaml - row N is item N,
+  # and the list scrolls rather than pages, so there is no arithmetic between
+  # the two. Changing it means regenerating the row blocks over there; they
+  # are written one by one on purpose, because there is no loop that could
+  # write them.
+  list_rows: "32"
 
   # A row: the full width minus the side margins, and tall enough that the
   # count is legible standing up from across the counter.
@@ -103,11 +105,13 @@ substitutions:
   row_h: "132"
   row_r: "20"
   row_gap: "10"
-  # Air between the banner and the first row, and between the last row and the
-  # footer. Seven rows fitted, but only by running the list into both; six with
-  # room around them reads as a list rather than as a wall.
-  list_pad_top: "32"
-  list_pad_bottom: "32"
+  # The scroll window: where it starts, and how tall it is. 136 is the banner
+  # plus air; 912 takes it to 1048, which is clear of a two-line status line
+  # whose top edge is about 1070. 912 over a row pitch of 142 shows six rows
+  # and part of a seventh, and that part is the whole affordance - it is what
+  # tells you the list goes on.
+  list_y: "136"
+  list_h: "912"
   # Inside a row: the name column on the left, then the count, then the take
   # button pinned to the right edge.
   row_name_w: 48%
