@@ -223,6 +223,18 @@ ota:
 # here needs an API client; the block exists so one CAN connect.
 api:
   reboot_timeout: 0s
+  # Without this the API is plaintext on the LAN and ESPHome says so at every
+  # build. Nothing is published through it - it exists so `esphome logs` has
+  # something to connect to - but "nothing is published" is a statement about
+  # today's config, and the channel is also how a client would talk back.
+  #
+  # The key is 32 random bytes, base64. Generate one with
+  #   openssl rand -base64 32
+  # and put it in the SAME secrets.yaml the rest of these come from - the
+  # ESPHome Builder's own, not this repo's - BEFORE the next build, because a
+  # !secret that is not there is a build failure, not a warning.
+  encryption:
+    key: !secret api_encryption_key
 
 # The Basil sprig, drawn in the banner of every page. Full-color: RGB565 plus
 # alpha_channel keeps the PNG's anti-aliased transparency instead of flattening
